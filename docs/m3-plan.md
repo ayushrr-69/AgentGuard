@@ -1,0 +1,18 @@
+# M3 staged plan
+
+M2 is approved. M3A supplies standalone durable state and audit primitives.
+M3B–M3D require separate implementation and review.
+
+| Stage | Proposed transitions and transaction boundary | Acceptance |
+| --- | --- | --- |
+| M3A | A transaction changes bounded state and appends typed events, then commits both or rolls back. A failed required audit write poisons the transaction. Commit errors are uncertain until inspected. | Reopen, schema rejection, rollback, contention, invalid inputs and audit failure tests pass. |
+| M3B | A trusted human decision moves a pending approval to approved or rejected. Approved records expire or transition once to consumed. Bind principal, tool, canonical arguments and immutable policy version. In one write transaction recheck expiry and binding, claim the replay ID, consume approval and append required audit. | Concurrent consumers cannot both claim; expired, changed, rejected and replayed actions never claim. Approval cannot override a deny. |
+| M3C | A proposed action moves from unreserved to reserved against bounded principal and resource budgets. Reserve and record the claim in the same transaction as approval/replay checks. Settle confirmed outcomes; hold uncertain reservations for reconciliation. | Concurrent reservations cannot exceed limits. Reject disallowed data flows and oversize payloads before dispatch. |
+| M3D | Reevaluate policy, atomically persist the dispatch intent with claims and required audit, then dispatch only after commit is confirmed. Record confirmed success, confirmed no-effect failure or uncertain outcome in a later transaction. Recover pending intents without automatic replay. | Audit failure prevents dispatch. Crash and uncertain-commit tests require reconciliation. External side effects require service idempotency or manual resolution. |
+
+The database transaction cannot atomically commit an external side effect.
+A crash after intent commit can leave dispatch or execution unknown.
+The future gateway must fail closed before dispatch if required storage
+fails. It must preserve the exact validated action and never retry an
+uncertain non-idempotent operation automatically. M3A implements no approval
+consumption, budget enforcement or gateway dispatch integration.

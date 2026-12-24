@@ -7,7 +7,9 @@ AgentGuard is a proposed model-independent runtime security gateway for AI tool 
 M2 is approved. M2A provides the authenticated gateway, M2B the restricted
 Linux filesystem executor, and M2C the local transport with verified cross-UID
 isolation on disposable hosted runners. This boundary is not a general-purpose
-sandbox. See [M2 verification](docs/verification.md#m2c-closure).
+sandbox. M3A provides a standalone SQLite storage and audit foundation.
+Gateway enforcement of durable audit and approvals remains future work.
+See [M2 verification](docs/verification.md#m2c-closure) and [M3 plan](docs/m3-plan.md).
 
 ## Architecture
 
@@ -29,16 +31,23 @@ An untrusted agent sends a structured request to the gateway. The gateway authen
 - [Gateway core contract](docs/gateway-core.md)
 - [Restricted filesystem executor](docs/filesystem-executor.md)
 - [Local transport](docs/local-transport.md)
+- [Storage and audit foundation](docs/m3-storage.md)
 
 ## Planned stack
 
-C++20 and CMake for policy evaluation, Python and FastAPI for application integration, PostgreSQL for persistent state, React and TypeScript for the dashboard, Ollama for local inference and MCP for client compatibility. GoogleTest, Pytest and GitHub Actions are planned for verification. Docker Compose and Mailpit support synthetic local demonstrations. gRPC and Protobuf will be considered if a process boundary warrants them.
+C++20 and CMake support policy evaluation and the gateway. SQLite provides
+the M3A local transactional store. Python and FastAPI, React and TypeScript,
+Ollama and MCP remain planned integration components. PostgreSQL can be
+evaluated for a future multi-host deployment. GoogleTest and GitHub Actions
+provide current verification.
 
 ## Development
 
 Install CMake 3.22 or newer and a C++20 compiler. The first configure downloads GoogleTest 1.14.0 and nlohmann/json 3.11.3 from the Ubuntu source mirror and verifies their SHA-256 hashes. A network connection is required. Linux with GCC or Clang is required for sanitizer configurations. Normal builds also support MSVC.
 
-The gateway also requires OpenSSL 3.x development headers and libcrypto. On Ubuntu install `libssl-dev`. CMake resolves the system library, whose patch version can vary by platform.
+The gateway requires OpenSSL 3.x and the storage target requires SQLite
+3.37 or newer. On Ubuntu install `libssl-dev` and `libsqlite3-dev`.
+CMake resolves system libraries, whose patch versions can vary by platform.
 
 ## Build and test
 
@@ -55,6 +64,9 @@ To observe the three decisions through the actual evaluator, run `ctest --test-d
 To demonstrate gateway dispatch with the recording test double, run `ctest --test-dir build/debug -C Debug -R GatewayDispatch --output-on-failure --verbose`. See the [gateway contract](docs/gateway-core.md) for the API and its limits.
 
 On Linux, run `filesystem_demo` from the build directory to exercise synthetic files. See the [filesystem guide](docs/filesystem-executor.md) for WSL commands and storage assumptions.
+
+The [storage guide](docs/m3-storage.md) includes a synthetic persistence
+demonstration using a private temporary directory.
 
 For Linux sanitizer builds use separate directories.
 

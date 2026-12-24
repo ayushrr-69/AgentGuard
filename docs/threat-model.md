@@ -43,3 +43,13 @@ deceived, services can contain bugs and privileged host compromise defeats
 isolation. M2C verifies selected filesystem and peer boundaries on hosted
 Linux runners. UID separation does not confine network access, syscalls,
 resource consumption or all filesystem access. Demonstrations use synthetic data.
+
+## M3A storage boundary
+
+The standalone store trusts the database directory, its owner and the host
+filesystem. The audit API accepts typed codes and non-secret correlation IDs
+only. A database administrator can alter or delete records. The store is
+not a tamper-evident ledger and does not encrypt data. Required audit failures
+poison the active transaction. The gateway does not yet enforce audit writes.
+Future integration must fail closed before dispatch and reconcile uncertain
+outcomes. Protect database and journal permissions and monitor disk capacity.

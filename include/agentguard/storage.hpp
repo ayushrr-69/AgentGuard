@@ -1,0 +1,96 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace agentguard::storage {
+
+inline constexpr std::size_t max_state_key = 64;
+inline constexpr std::size_t max_state_value = 1024;
+inline constexpr std::size_t max_audit_page = 128;
+
+enum class ErrorCode {
+    invalid_input, unsupported_schema, busy, constraint, operation_limit,
+    storage_failure, audit_write_failed, transaction_failed, commit_uncertain
+};
+[[nodiscard]] std::string_view to_string(ErrorCode) noexcept;
+
+class Error final : public std::runtime_error {
+public:
+    explicit Error(ErrorCode code, int sqlite_code = 0);
+    [[nodiscard]] ErrorCode code() const noexcept { return code_; }
+    [[nodiscard]] int sqlite_code() const noexcept { return sqlite_code_; }
+private:
+    ErrorCode code_;
+    int sqlite_code_;
+};
+
+// Numeric values are persisted and must never be reassigned.
+enum class AuditKind : int { decision = 1, dispatch_intent = 2, execution_result = 3 };
+enum class AuditOutcome : int {
+    allowed = 1, denied = 2, approval_required = 3, pending = 4,
+    succeeded = 5, failed_no_effect = 6, uncertain = 7
+};
+[[nodiscard]] std::string_view to_string(AuditKind) noexcept;
+[[nodiscard]] std::string_view to_string(AuditOutcome) noexcept;
+
+// Correlation is an opaque, non-secret 32-character lowercase hex identifier.
+// The API has no free-text message, credential or document payload field.
+struct AuditEvent {
+    std::string correlation;
+    AuditKind kind;
+    AuditOutcome outcome;
+    std::int64_t timestamp_ms;
+    bool operator==(const AuditEvent&) const = default;
+};
+struct AuditRecord {
+    std::int64_t sequence;
+    AuditEvent event;
+};
+
+// One serialized connection per Store. Separate stores may open the same
+// trusted local file. Transactions are thread-affine and must be destroyed on
+// the creating thread. Do not call Store methods while holding its transaction.
+class Store {
+    struct Impl;
+public:
+    class Transaction {
+    public:
+        ~Transaction();
+        Transaction(const Transaction&) = delete;
+        Transaction& operator=(const Transaction&) = delete;
+        Transaction(Transaction&&) = delete;
+        Transaction& operator=(Transaction&&) = delete;
+        void put_state(std::string_view key, std::string_view value);
+        [[nodiscard]] std::optional<std::string> get_state(std::string_view key);
+        void append_audit(const AuditEvent& event);
+        void commit();
+    private:
+        friend class Store;
+        struct Scope;
+        explicit Transaction(std::shared_ptr<Impl> impl);
+        std::unique_ptr<Scope> scope_;
+    };
+
+    // Parent directory and existing file must be trusted and private.
+    explicit Store(const std::string& absolute_path);
+    ~Store();
+    Store(const Store&) = delete;
+    Store& operator=(const Store&) = delete;
+    Store(Store&&) = delete;
+    Store& operator=(Store&&) = delete;
+    [[nodiscard]] Transaction begin();
+    [[nodiscard]] std::optional<std::string> get_state(std::string_view key);
+    [[nodiscard]] std::vector<AuditRecord> read_audit(std::string_view correlation,
+                                                     std::size_t limit = max_audit_page);
+private:
+    std::shared_ptr<Impl> impl_;
+};
+
+}  // namespace agentguard::storage

@@ -71,3 +71,16 @@ other writers. A mutex serializes operations in one executor. Writes prepare
 a complete temporary file, sync it and rename it over the old file. Readers
 therefore see complete versions under the documented storage assumptions.
 Run the synthetic demo using the commands in the [storage guide](filesystem-executor.md).
+
+## Durable state and audit
+
+SQLite stores tables in a local database file. A transaction groups changes
+so they commit together or roll back. The M3A store uses RAII to roll back
+an unfinished transaction when its C++ object leaves scope. Prepared
+statements bind values separately from SQL syntax.
+
+The standalone store records typed events with a non-secret correlation ID.
+It has no audit message or document content field. A required audit failure
+poisons the transaction, so a caller cannot commit earlier state changes.
+The gateway does not yet use this store. See [storage](m3-storage.md) and
+the [M3 plan](m3-plan.md) for the future dispatch boundary.

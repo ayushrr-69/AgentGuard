@@ -103,3 +103,53 @@ cross-UID provisioning, isolation checks and cleanup. The
 [ordinary CI run](https://github.com/ayushrr-69/AgentGuard/actions/runs/51657861415)
 also passed all three suites. See [closure evidence](m2c-provisioning-review.md)
 for the tested boundary and remaining limitations.
+
+## M3A traceability
+
+| Acceptance | Evidence |
+| --- | --- |
+| Initialize and reopen | `Storage.InitializesAndPersistsAcrossReopen` |
+| Reject foreign, future and altered schemas | `Storage.RejectsForeignAndUnsupportedSchemas`, `Storage.RejectsAlteredSchema` |
+| Atomic commit and rollback | `Storage.RollbackAndCommitAreAtomic` |
+| Bounded inputs and typed events | `Storage.InvalidInputsPoisonTransaction`, `Storage.AuditRejectsSecretsAndInvalidTransitions`, `Storage.BoundedAuditPagesAndTypedOutcomes` |
+| Audit field exclusion | `Storage.AuditSchemaExcludesFreeTextAndSecrets` |
+| Fail closed on required audit error | `Storage.AuditFailureRollsBackStateEvenIfCaught` |
+| Storage and contention failures | `Storage.ReportsOpenFailureWithoutCreatingParent`, `Storage.LockContentionFailsWithinBound` |
+| Concurrent writes | `Storage.ConcurrentTransactionsSerializeAndPersist` |
+
+See [storage design](m3-storage.md) and [M3 plan](m3-plan.md).
+The system SQLite library is not sanitizer-instrumented. Tests exercise
+selected schedules and failures. Power-loss durability and external
+execution recovery remain untested.
+
+### M3A local results
+
+The final Debug, ASan/UBSan and TSan runs each passed 75/75 tests,
+including the original 63 and 12 storage tests. Configure, build and CTest
+exited 0 for each profile. WSL ran as the non-root user with native build
+directories under `/home/ayush/agentguard-build`. CMake 3.22.1,
+GCC 11.4.0 and SQLite 3.37.2 were used. The matching SQLite development
+package was extracted into the native build area.
+
+The commands used `$build` for each profile and `$asan` and `$tsan`
+for OFF/OFF, ON/OFF and OFF/ON respectively.
+
+```bash
+cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Debug \
+  -DAGENTGUARD_ASAN_UBSAN="$asan" -DAGENTGUARD_TSAN="$tsan" \
+  -DSQLite3_INCLUDE_DIR=/home/ayush/agentguard-build/sqlite-deps/extracted/usr/include \
+  -DSQLite3_LIBRARY=/usr/lib/x86_64-linux-gnu/libsqlite3.so.0
+cmake --build "$build" --parallel 3
+env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+  ASAN_OPTIONS=halt_on_error=1:abort_on_error=1:detect_leaks=1 \
+  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 TSAN_OPTIONS=halt_on_error=1:exitcode=66 \
+  ctest --test-dir "$build" --output-on-failure --no-tests=error
+```
+
+TSan additionally prefixed CTest with `setarch "$(uname -m)" -R` inside
+the sanitized environment. An earlier TSan run exited 8 with nine mutex
+unlock warnings on the timed-mutex path. The store now uses ordinary
+mutex try-locks with a monotonic deadline. All final runs passed.
+The synthetic storage demo exited 0 after reopening the database.
+The [ordinary CI workflow](../.github/workflows/foundation.yml) installs
+and records SQLite packages and requires storage test discovery.
