@@ -22,6 +22,12 @@ Authentication failure, invalid input, unsupported tools, DENY and REQUIRE_APPRO
 
 The executor must be thread-safe for concurrent calls. Gateway dependencies are held by shared ownership and must remain logically immutable except for synchronized executor state. Callers must keep the credential and request buffers valid and unchanged during `handle`. The recording executor exists only in tests. Real filesystem access and OS isolation remain M2B and M2C work.
 
+## Lifecycle and concurrency
+
+`Gateway` cannot be copied, moved or assigned. Its dependency handles and policy snapshot are fixed at construction, and null dependencies are rejected. Shared ownership keeps the authenticator and executor alive until the gateway releases them. The host must keep the gateway alive until all calls finish and must not destroy it concurrently with calls.
+
+Concurrent `handle` calls are supported when the supplied authenticator keeps identity mappings stable and supports concurrent calls, and the executor synchronizes its mutable state. Shared ownership does not make arbitrary custom implementations thread-safe. The built-in bearer registry and policy snapshot are immutable.
+
 ## API and dependency
 
 Include `agentguard/gateway.hpp` and link `agentguard_gateway`. A trusted host creates registrations with `generate_credential()` and a `policy::Principal`, then calls `BearerAuthenticator::create`. The result is a shared immutable authenticator or an `AuthError`. The host constructs `Gateway` with the authenticator, a validated `PolicySnapshot` and a shared `DocumentExecutor`. Null dependencies throw during construction. Call `handle(credential, request_json)` to obtain an `Outcome`, optional policy result and read content on success. Unexpected pre-dispatch exceptions return `internal_failure`. An executor exception returns `execution_uncertain`.

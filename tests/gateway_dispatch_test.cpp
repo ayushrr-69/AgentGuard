@@ -2,8 +2,14 @@
 
 #include <gtest/gtest.h>
 #include <iostream>
+#include <type_traits>
 
 using namespace gateway_test;
+
+static_assert(!std::is_copy_constructible_v<Gateway>);
+static_assert(!std::is_copy_assignable_v<Gateway>);
+static_assert(!std::is_move_constructible_v<Gateway>);
+static_assert(!std::is_move_assignable_v<Gateway>);
 
 TEST(GatewayDispatch, OnlyAuthorizedExactOperationsReachExecutor) {
     const auto executor = std::make_shared<RecordingExecutor>();

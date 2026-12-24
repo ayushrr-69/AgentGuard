@@ -28,6 +28,7 @@ enum class AuthError { empty_registry, too_many, invalid_credential, invalid_pri
 class Authenticator {
 public:
     virtual ~Authenticator() = default;
+    // Implementations must support concurrent calls and keep identity mappings stable.
     [[nodiscard]] virtual std::optional<policy::Principal> authenticate(std::string_view credential) const = 0;
 };
 
@@ -104,11 +105,15 @@ class Gateway {
 public:
     Gateway(std::shared_ptr<const Authenticator> authenticator, policy::PolicySnapshot snapshot,
             std::shared_ptr<DocumentExecutor> executor);
+    Gateway(const Gateway&) = delete;
+    Gateway& operator=(const Gateway&) = delete;
+    Gateway(Gateway&&) = delete;
+    Gateway& operator=(Gateway&&) = delete;
     [[nodiscard]] GatewayResult handle(std::string_view credential, std::string_view request_json) const;
 private:
-    std::shared_ptr<const Authenticator> authenticator_;
-    policy::PolicySnapshot snapshot_;
-    std::shared_ptr<DocumentExecutor> executor_;
+    const std::shared_ptr<const Authenticator> authenticator_;
+    const policy::PolicySnapshot snapshot_;
+    const std::shared_ptr<DocumentExecutor> executor_;
 };
 
 }  // namespace agentguard::gateway

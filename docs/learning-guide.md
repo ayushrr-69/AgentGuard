@@ -53,3 +53,5 @@ A confused deputy is a trusted component tricked into using its authority for an
 Dependency injection supplies the authenticator and executor when the trusted host constructs the gateway. A recording test double records calls in memory so tests can check exact arguments and counts. It provides no filesystem protection. C++ private members help preserve invariants, while process isolation and OS permissions protect boundaries against hostile code.
 
 An ALLOW decision permits dispatch. Execution may still fail. If an executor throws after dispatch starts, a side effect may have occurred. The gateway reports an uncertain outcome and does not retry. See [gateway core](gateway-core.md) for the current scope.
+
+The gateway cannot be copied or moved, so moving it cannot leave a usable object with missing dependencies. Several threads can call `handle` while the gateway remains alive. A custom authenticator must support concurrent reads with stable identities, and a custom executor must protect shared mutable state. The concurrency test gives each write a unique payload and checks each recorded document/payload pair exactly once.

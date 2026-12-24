@@ -59,4 +59,6 @@ The property test uses seeds `0xA61E2027` and `0x5EED2027` for 300 cases each. I
 | M2A-16 | `docs/gateway-core.md`, `docs/learning-guide.md` | `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor` verbose output |
 | M2A-17 | `include/agentguard/gateway.hpp`, `src/gateway/` | Typed in-process interface and source review |
 
-The gateway concurrency test uses 8 threads and 100 iterations per thread. Each iteration submits 8 requests, including 3 authorized requests. It checks 6,400 outcomes and 2,400 recorded invocations. TSan covers the exercised schedules only. The recording executor has no filesystem access.
+The gateway concurrency test uses 8 threads and 100 iterations per thread. Each iteration submits 8 requests, including 3 authorized requests. It checks 6,400 outcomes and 2,400 recorded invocations. Each thread writes to its own authorized document with a unique deterministic payload per iteration. The test checks every expected document/payload pair exactly once and rejects duplicates and unexpected pairs. TSan covers the exercised schedules only. The recording executor has no filesystem access.
+
+The F1 lifecycle regression is checked at compile time in `tests/gateway_dispatch_test.cpp` using copy/move construction and assignment traits. The existing initialization test checks null dependency rejection. F2 is covered by `GatewayConcurrency.SharedGatewayKeepsIdentityAndOperationsIsolated`.
