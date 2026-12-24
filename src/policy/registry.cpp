@@ -55,5 +55,28 @@ bool resource_valid(const Resource& r, const ToolDefinition& tool) noexcept {
     }
     return true;
 }
+
+RequestValidation validate_request(const Request& request) noexcept {
+    // Stage 1 checks structure independently of the registry.
+    if (!principal_valid(request.principal) || !identifier(request.tool_id) ||
+        request.resources.empty() || request.resources.size() > max_resources) {
+        return {nullptr, Reason::invalid_request};
+    }
+    for (std::size_t i = 0; i < request.resources.size(); ++i) {
+        const auto& resource = request.resources[i];
+        if (!identifier(resource.type) || !opaque_id(resource.id)) return {nullptr, Reason::invalid_request};
+        for (std::size_t j = 0; j < i; ++j) {
+            if (resource == request.resources[j]) return {nullptr, Reason::invalid_request};
+        }
+    }
+
+    // Stage 2 resolves the tool and checks its resource contract.
+    const auto* tool = find_tool(request.tool_id);
+    if (!tool) return {nullptr, Reason::unknown_tool};
+    for (const auto& resource : request.resources) {
+        if (!resource_valid(resource, *tool)) return {nullptr, Reason::invalid_request};
+    }
+    return {tool, std::nullopt};
+}
 }  // namespace detail
 }  // namespace agentguard::policy

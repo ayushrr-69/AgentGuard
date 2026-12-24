@@ -80,3 +80,28 @@ TEST(PolicyEvaluator, RejectsInvalidRequestsAndBoundsResources) {
     resources.push_back({"document_id", "extra"});
     expect_result(p, request(resources), Decision::deny, Reason::invalid_request);
 }
+
+TEST(PolicyEvaluator, ValidatesStructureBeforeToolCompatibility) {
+    const auto p = snapshot({});
+    auto r = request();
+    r.principal.issuer = std::string(max_identifier_bytes, 'a');
+    r.principal.subject = std::string(max_identifier_bytes, 'b');
+    r.resources[0].id = std::string(max_identifier_bytes, 'd');
+    expect_result(p, r, Decision::deny, Reason::no_match);
+    for (const auto& value : std::vector<std::string>{"a b", "a\tb", std::string("a\0b", 3), std::string(1, char(0xff)), std::string(max_identifier_bytes + 1, 'a')}) {
+        r = request(); r.principal.subject = value;
+        expect_result(p, r, Decision::deny, Reason::invalid_request);
+        r = request({{"document_id", value}});
+        expect_result(p, r, Decision::deny, Reason::invalid_request);
+    }
+    r = request({{"document_id", "doc1"}}); r.tool_id = "unknown";
+    expect_result(p, r, Decision::deny, Reason::unknown_tool);
+    r.resources[0].type = "bad type";
+    expect_result(p, r, Decision::deny, Reason::invalid_request);
+    r = request({{"email_recipient", "a@@example.test"}}); r.tool_id = "email.send";
+    expect_result(p, r, Decision::deny, Reason::invalid_request);
+    r.resources[0].id = "a@EXAMPLE.test";
+    expect_result(p, r, Decision::deny, Reason::invalid_request);
+    r.resources[0].id = "a@example.test"; r.resources[0].type = "document_id";
+    expect_result(p, r, Decision::deny, Reason::invalid_request);
+}

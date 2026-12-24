@@ -29,10 +29,10 @@ Each implementation milestone should report commands, exit codes, changed files,
 | M1-09 | `src/policy/evaluator.cpp` | `PolicyEvaluator` reason assertions |
 | M1-10 | `src/policy/evaluator.cpp` | `PolicyProperties` reordered rules and resources |
 | M1-11 | `src/policy/snapshot.cpp`, `src/policy/evaluator.cpp` | `PolicyConcurrency.SharedSnapshotSupportsConcurrentReads` under TSan |
-| M1-12 | `tests/policy_properties_test.cpp` | `SeededReferenceAndMetamorphicInvariants` |
+| M1-12 | `tests/policy_properties_test.cpp` | `SeededMultiToolReferenceAndMetamorphicInvariants` |
 | M1-13 | `.github/workflows/foundation.yml` | Debug, ASan-UBSan and TSan jobs |
 | M1-14 | `tests/foundation_test.cpp` | `FoundationBuild` tests |
 | M1-15 | `include/agentguard/policy.hpp` | Library API contains no execution or authentication |
 | M1-16 | `README.md`, `examples/policy.json`, `docs/` | API guide and reproducible CTest commands |
 
-The property test uses seed `0xA61E2027` for 500 generated cases. Its reference model uses sets of resource IDs. The concurrency test uses 8 threads, each evaluating three requests 2000 times, for 48,000 evaluations. These tests cover selected inputs and schedules, not exhaustive fuzzing or a proof of thread safety.
+The property test uses seeds `0xA61E2027` and `0x5EED2027` for 300 cases each. It covers three tools, two issuers, two subjects and both resource types. Its reference model uses sets of resource IDs. The concurrency test uses 8 threads, each evaluating three requests 2000 times, for 48,000 evaluations. These tests cover selected inputs and schedules, not exhaustive fuzzing or a proof of thread safety.

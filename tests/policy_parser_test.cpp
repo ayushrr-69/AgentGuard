@@ -90,3 +90,41 @@ TEST(PolicyParser, RegistryRejectsIncompatibleAndNoncanonicalResources) {
     expect_error(email("User@EXAMPLE.test"), ParseErrorCode::invalid_resource);
     expect_error(email("missing-at"), ParseErrorCode::invalid_resource);
 }
+
+TEST(PolicyParser, RejectsOversizedContainersBeforeCompletingTheDocument) {
+    std::string array = "[";
+    std::string rules = "{\"schema_version\":1,\"policy_version\":\"v\",\"rules\":[";
+    for (std::size_t i = 0; i < max_rules; ++i) {
+        if (i) { array += ','; rules += ','; }
+        array += "null";
+        rules += "null";
+    }
+    expect_error(array + "]", ParseErrorCode::invalid_schema);
+    expect_error(array + ",{}]", ParseErrorCode::array_too_long);
+    // The extra element starts an unfinished object. Its start is enough to reject it.
+    expect_error(rules + ",{", ParseErrorCode::too_many_rules);
+    expect_error(R"({"a":0,"b":0,"c":0,"d":0,"e":0,"f":0})", ParseErrorCode::invalid_schema);
+    expect_error(R"({"a":0,"b":0,"c":0,"d":0,"e":0,"f":0,"g":0})", ParseErrorCode::too_many_members);
+}
+
+TEST(PolicyParser, RejectsAdversarialIdentifiersAndEmailAddresses) {
+    const auto principal = [](const std::string& value) { return policy({rule("r", "allow", "doc1", value, value)}); };
+    EXPECT_TRUE(std::holds_alternative<PolicySnapshot>(PolicySnapshot::parse(principal(std::string(max_identifier_bytes, 'a')))));
+    for (const auto& value : std::vector<std::string>{"a b", " a", "a ", R"(a\u0000b)", R"(a\u0001b)", R"(a\tb)", R"(\u00e9)", std::string(max_identifier_bytes + 1, 'a')}) {
+        SCOPED_TRACE(value);
+        expect_error(principal(value), ParseErrorCode::invalid_identifier);
+    }
+    expect_error(principal(std::string(1, char(0xff))), ParseErrorCode::invalid_json);
+    const auto email = [](const std::string& id) {
+        return policy({rule("r", "allow", id, "local", "agent", "email.send", "send", "email_recipient")});
+    };
+    for (const auto& id : std::vector<std::string>{"a@EXAMPLE.test", "a@@example.test", "a/b@example.test", "@example.test", "a@", R"(a\u0001@example.test)", R"(\u00e9@example.test)", std::string(max_identifier_bytes, 'a') + "@x"}) {
+        SCOPED_TRACE(id);
+        expect_error(email(id), ParseErrorCode::invalid_resource);
+    }
+    const auto boundary = policy({rule("r", "allow", std::string(max_identifier_bytes, 'd'))});
+    EXPECT_TRUE(std::holds_alternative<PolicySnapshot>(PolicySnapshot::parse(boundary)));
+    expect_error(policy({rule("r", "allow", std::string(max_identifier_bytes + 1, 'd'))}), ParseErrorCode::invalid_resource);
+    expect_error(policy({rule("r", "allow", "doc1", "local", "agent", "document.read", "write")}), ParseErrorCode::invalid_action);
+    expect_error(policy({rule("r", "allow", "doc1", "local", "agent", "document.read", "read", "unknown_type")}), ParseErrorCode::invalid_resource);
+}

@@ -14,6 +14,8 @@ The built-in immutable registry maps `email.send` to `send` and `email_recipient
 
 Policy input is limited to 1 MiB, 8 nested containers, 4096 rules and 256 bytes per JSON string or key. The tighter identifier limit is 128 bytes. Requests contain 1–64 unique typed resources. These bounds limit memory consumption and linear scan work. JSON must be valid UTF-8. Duplicate keys are rejected as each key is read, before the DOM can overwrite a value. Unknown or missing fields, wrong types, invalid identifiers and duplicate rule IDs reject the entire snapshot. Empty rules are valid and deny all requests.
 
+The byte limit is checked before parsing. The nlohmann/json DOM parser invokes the callback on container start, keys and scalar values. We count array elements before their DOM insertion, limiting every array to 4096 elements and returning `too_many_rules` for the root rules array. Objects are limited to six members, the largest valid schema object. Depth is checked at container start. The callback rejects long strings and duplicate keys before insertion, but the lexer has already decoded and may have allocated the entire token. The DOM and temporary key sets can also consume more memory than the input size. The 1 MiB input bound limits the source size, not peak heap usage. This is not a streaming parser or a strict allocation budget.
+
 `PolicySnapshot::parse` returns a variant of a snapshot or `ParseError` with a stable error code and optional zero-based rule index. Errors omit raw policy values. Unexpected failures such as allocation failure propagate. Callers must fail closed on exceptions.
 
 ## Ownership and evaluation
@@ -29,6 +31,8 @@ Rules match exact principal, registered tool, derived action and typed resource.
 Include `agentguard/policy.hpp` and link `agentguard_policy`. `PolicySnapshot::parse` accepts a string view and returns `std::variant<PolicySnapshot, ParseError>`. A parse error contains a `ParseErrorCode` and an optional zero-based rule index. Errors include size, depth, string length, JSON syntax, duplicate keys, schema, version, identifier, tool, action, resource, duplicate rule ID and rule count failures. Rule indices are available for rule validation failures. Allocation failures may throw.
 
 `evaluate` accepts a const snapshot and const `Request`. A request contains a `Principal`, tool ID and vector of `Resource` values. The returned `Result` contains `Decision`, `Reason` and the policy version. `to_string` converts the enums to stable uppercase names. `find_tool` returns a pointer to a static definition or null. The snapshot's `version()` and `rules()` views borrow storage from the snapshot.
+
+Request validation first checks principal, tool and resource identifier structure, resource count and duplicate entries. Failure yields `INVALID_REQUEST`, even if the tool is unknown. For a structurally valid request, an unregistered tool yields `UNKNOWN_TOOL`. A registered tool with an incompatible resource type or noncanonical resource ID yields `INVALID_REQUEST`. Tool-specific checks require a known tool and therefore follow lookup.
 
 ```cpp
 using namespace agentguard::policy;

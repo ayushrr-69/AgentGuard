@@ -14,6 +14,7 @@ namespace agentguard::policy {
 inline constexpr std::size_t max_policy_bytes = 1024 * 1024;
 inline constexpr std::size_t max_json_depth = 8;
 inline constexpr std::size_t max_json_string_bytes = 256;
+inline constexpr std::size_t max_json_object_members = 6;
 inline constexpr std::size_t max_identifier_bytes = 128;
 inline constexpr std::size_t max_rules = 4096;
 inline constexpr std::size_t max_resources = 64;
@@ -52,7 +53,8 @@ struct Rule {
 enum class ParseErrorCode {
     too_large, too_deep, string_too_long, invalid_json, duplicate_key,
     invalid_schema, unsupported_version, invalid_identifier, unknown_tool,
-    invalid_action, invalid_resource, duplicate_rule_id, too_many_rules
+    invalid_action, invalid_resource, duplicate_rule_id, too_many_rules,
+    array_too_long, too_many_members
 };
 struct ParseError {
     ParseErrorCode code;

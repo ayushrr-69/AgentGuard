@@ -51,26 +51,47 @@ Rule parse_rule(const Json& value) {
     if (!detail::resource_valid(rule.resource, *tool)) fail(Code::invalid_resource);
     return rule;
 }
+
+struct Container {
+    bool object;
+    bool rules_array;
+    std::size_t elements = 0;
+    std::unordered_set<std::string> keys;
+};
 }  // namespace
 
 std::variant<PolicySnapshot, ParseError> PolicySnapshot::parse(std::string_view input) {
     if (input.size() > max_policy_bytes) return ParseError{Code::too_large, std::nullopt};
     if (input.find('\0') != std::string_view::npos) return ParseError{Code::invalid_json, std::nullopt};
     try {
-        // The callback observes each key before insertion into the JSON object.
-        // A stack handles objects nested inside arrays as well as objects.
-        std::vector<std::unordered_set<std::string>> keys;
-        auto callback = [&keys](int depth, Json::parse_event_t event, Json& value) {
+        // Container starts and keys are observed before insertion into the DOM.
+        // Scalar tokens, including strings, have already been decoded by the lexer.
+        std::vector<Container> containers;
+        std::string root_key;
+        auto callback = [&](int depth, Json::parse_event_t event, Json& value) {
             using Event = Json::parse_event_t;
-            if ((event == Event::object_start || event == Event::array_start) &&
-                static_cast<std::size_t>(depth) >= max_json_depth) fail(Code::too_deep);
-            if (event == Event::object_start) keys.emplace_back();
+            const bool start = event == Event::object_start || event == Event::array_start;
+            if (start && static_cast<std::size_t>(depth) >= max_json_depth) fail(Code::too_deep);
+            if ((start || event == Event::value) && !containers.empty() && !containers.back().object) {
+                auto& parent = containers.back();
+                if (++parent.elements > max_rules) fail(parent.rules_array ? Code::too_many_rules : Code::array_too_long);
+            }
+            if (start) {
+                const bool rules_array = event == Event::array_start && containers.size() == 1 &&
+                    containers.back().object && root_key == "rules";
+                containers.push_back({event == Event::object_start, rules_array, 0, {}});
+            }
             if (event == Event::key || (event == Event::value && value.is_string())) {
                 const auto& s = value.get_ref<const std::string&>();
                 if (s.size() > max_json_string_bytes) fail(Code::string_too_long);
-                if (event == Event::key && !keys.back().insert(s).second) fail(Code::duplicate_key);
+                if (event == Event::key) {
+                    auto& keys = containers.back().keys;
+                    if (!keys.insert(s).second) fail(Code::duplicate_key);
+                    if (keys.size() > max_json_object_members) fail(Code::too_many_members);
+                    if (containers.size() == 1) root_key = s;
+                }
             }
-            if (event == Event::object_end) keys.pop_back();
+            if (event == Event::object_end || event == Event::array_end) containers.pop_back();
             return true;
         };
         const auto root = Json::parse(input.begin(), input.end(), callback);

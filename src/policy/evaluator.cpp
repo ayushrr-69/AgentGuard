@@ -6,22 +6,9 @@ Result evaluate(const PolicySnapshot& snapshot, const Request& request) {
     const auto result = [&snapshot](Decision decision, Reason reason) {
         return Result{decision, reason, std::string(snapshot.version())};
     };
-    if (!detail::principal_valid(request.principal) || !detail::identifier(request.tool_id) ||
-        request.resources.empty() || request.resources.size() > max_resources) {
-        return result(Decision::deny, Reason::invalid_request);
-    }
-    for (std::size_t i = 0; i < request.resources.size(); ++i) {
-        const auto& r = request.resources[i];
-        if (!detail::identifier(r.type) || !detail::opaque_id(r.id)) return result(Decision::deny, Reason::invalid_request);
-        for (std::size_t j = 0; j < i; ++j) {
-            if (r == request.resources[j]) return result(Decision::deny, Reason::invalid_request);
-        }
-    }
-    const auto* tool = find_tool(request.tool_id);
-    if (!tool) return result(Decision::deny, Reason::unknown_tool);
-    for (const auto& resource : request.resources) {
-        if (!detail::resource_valid(resource, *tool)) return result(Decision::deny, Reason::invalid_request);
-    }
+    const auto validation = detail::validate_request(request);
+    if (validation.error) return result(Decision::deny, *validation.error);
+    const auto* tool = validation.tool;
 
     bool missing = false;
     bool approval = false;
