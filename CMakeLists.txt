@@ -74,6 +74,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(filesystem_demo PRIVATE agentguard_filesystem)
     set_target_properties(filesystem_demo PROPERTIES CXX_EXTENSIONS OFF)
     agentguard_warnings(filesystem_demo)
+    find_package(Threads REQUIRED)
+    add_library(agentguard_local STATIC src/local/protocol.cpp src/local/socket.cpp)
+    target_link_libraries(agentguard_local PUBLIC agentguard_gateway Threads::Threads)
+    set_target_properties(agentguard_local PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(agentguard_local)
+    add_executable(agentguard_server src/local/server_main.cpp)
+    target_link_libraries(agentguard_server PRIVATE agentguard_local agentguard_filesystem nlohmann_json::nlohmann_json)
+    set_target_properties(agentguard_server PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(agentguard_server)
+    add_executable(agentguard_client src/local/client_main.cpp)
+    target_link_libraries(agentguard_client PRIVATE agentguard_local nlohmann_json::nlohmann_json)
+    set_target_properties(agentguard_client PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(agentguard_client)
 endif()
 
 include(CTest)
@@ -112,5 +125,22 @@ if(BUILD_TESTING)
         set_target_properties(filesystem_tests PROPERTIES CXX_EXTENSIONS OFF)
         agentguard_warnings(filesystem_tests)
         gtest_discover_tests(filesystem_tests DISCOVERY_MODE PRE_TEST)
+        add_executable(local_tests tests/local_transport_test.cpp)
+        target_link_libraries(local_tests PRIVATE agentguard_local GTest::gtest_main)
+        set_target_properties(local_tests PROPERTIES CXX_EXTENSIONS OFF)
+        agentguard_warnings(local_tests)
+        gtest_discover_tests(local_tests DISCOVERY_MODE PRE_TEST)
+        find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+        foreach(test_name IN ITEMS corrupt_manifest existing_account_refused_before_mutation
+                symlink_and_hardlink_refused artifact_hash_mismatch unapproved_build_location
+                account_identity_mismatch unexpected_cleanup_entries interrupted_manifest_refused
+                unsafe_environment_refused partial_readiness_times_out readiness_eof_and_invalid_message
+                subprocess_failure_and_sanitizer diagnostics_redact_credentials profile_environment_and_wrapper
+                credential_generation_uses_profile cleanup_refuses_changed_identity_before_mutation
+                cleanup_refuses_running_process_before_mutation)
+            add_test(NAME ProvisioningValidation.${test_name}
+                COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/provisioning_test.py
+                ProvisioningValidation.test_${test_name})
+        endforeach()
     endif()
 endif()

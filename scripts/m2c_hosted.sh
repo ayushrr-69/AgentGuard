@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Run as the ordinary GitHub-hosted runner user, after explicit authorization.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
+   "${GITHUB_REPOSITORY:-}" == ayushrr-69/AgentGuard &&
+   "${GITHUB_REF:-}" == refs/heads/master &&
+   "${AUTHORIZE_PRIVILEGED:-}" == true && "$(id -u)" != 0 ]]
+[[ "${REVIEWED_SHA:-}" =~ ^[0-9a-f]{40}$ && "$REVIEWED_SHA" == "${GITHUB_SHA:-}" ]]
+case "${PROFILE:-}" in debug|asan|tsan) ;; *) exit 1 ;; esac
+repo=$(pwd -P)
+[[ "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
+git diff --quiet
+git diff --cached --quiet
+src="$repo/scripts"
+owner=$(id -u)
+build="/home/runner/agentguard-build/$PROFILE"
+source_hash() { git -C "$repo" show "$REVIEWED_SHA:scripts/$1" | sha256sum | cut -d' ' -f1; }
+stage_sha=$(source_hash m2c_stage.py)
+setup_sha=$(source_hash m2c_setup.py)
+verify_sha=$(source_hash m2c_verify.py)
+common_sha=$(source_hash m2c_common.py)
+server_sha=$(sha256sum "$build/agentguard_server" | cut -d' ' -f1)
+client_sha=$(sha256sum "$build/agentguard_client" | cut -d' ' -f1)
+cd /
+stage=$(/usr/bin/cat "$src/m2c_stage.py" | /usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+  /usr/bin/python3 -I -S -B -c 'import hashlib,sys; b=sys.stdin.buffer.read(131073); len(b)<=131072 and hashlib.sha256(b).hexdigest()==sys.argv[1] or sys.exit(1); sys.argv=["approved-stage"]+sys.argv[2:]; exec(compile(b,"<approved-stage>","exec"),{"__name__":"__main__","APPROVED_STAGE":b})' \
+  "$stage_sha" --source "$src" --owner "$owner" --stage-sha "$stage_sha" \
+  --setup-sha "$setup_sha" --verify-sha "$verify_sha" --common-sha "$common_sha")
+[[ "$stage" =~ ^/run/agentguard-m2c-review-[a-z0-9_]{8}$ ]]
+read -r -d '' launcher <<'PY' || true
+import hashlib,os,re,stat,sys
+path,digest,common=sys.argv[1:4]
+directory,name=os.path.split(path)
+if not re.fullmatch(r"/run/agentguard-m2c-review-[a-z0-9_]{8}",directory) or name not in ("m2c_setup.py","m2c_verify.py","m2c_stage.py"): sys.exit(1)
+flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
+fd=os.open("/",flags)
+for part in directory[1:].split("/"):
+    child=os.open(part,flags,dir_fd=fd); os.close(fd); fd=child
+    s=os.fstat(fd)
+    if s.st_uid!=0 or s.st_mode&0o022: sys.exit(1)
+if stat.S_IMODE(os.fstat(fd).st_mode)!=0o700: sys.exit(1)
+def checked(n,h):
+    f=os.open(n,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=fd); s=os.fstat(f)
+    if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or s.st_nlink!=1 or stat.S_IMODE(s.st_mode)!=0o400 or s.st_size>131072: sys.exit(1)
+    with os.fdopen(f,"rb") as stream: b=stream.read(131073)
+    if len(b)>131072 or hashlib.sha256(b).hexdigest()!=h: sys.exit(1)
+    return b
+checked("m2c_common.py",common); code=checked(name,digest); os.close(fd)
+sys.argv=[path]+sys.argv[4:]
+exec(compile(code,path,"exec"),{"__name__":"__main__","__file__":path})
+PY
+root_run() {
+  /usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+    /usr/bin/python3 -I -S -B -c "$launcher" "$1" "$2" "$common_sha" "${@:3}"
+}
+provisioned=false
+finish() {
+  result=$?
+  trap - EXIT
+  set +e
+  if [[ "$provisioned" == true ]]; then
+    if root_run "$stage/m2c_setup.py" "$setup_sha" cleanup; then
+      for name in agentguard-server agentguard-client agentguard-peer; do
+        getent passwd "$name" >/dev/null && result=1
+        getent group "$name" >/dev/null && result=1
+      done
+      [[ ! -e /var/lib/agentguard-m2c && ! -L /var/lib/agentguard-m2c ]] || result=1
+      root_run "$stage/m2c_stage.py" "$stage_sha" --remove-stage "$stage" || result=1
+      [[ ! -e "$stage" && ! -L "$stage" ]] || result=1
+      echo "Cleanup and absence checks complete"
+    else
+      echo "Cleanup refused; preserve state for manual inspection" >&2
+      result=1
+    fi
+  else
+    echo "Provisioning did not complete; preserve staged state for inspection" >&2
+    result=1
+  fi
+  exit "$result"
+}
+trap finish EXIT
+root_run "$stage/m2c_setup.py" "$setup_sha" provision --build "$build" --profile "$PROFILE" \
+  --owner "$owner" --server-sha "$server_sha" --client-sha "$client_sha"
+provisioned=true
+root_run "$stage/m2c_verify.py" "$verify_sha" --profile "$PROFILE"

@@ -1,0 +1,73 @@
+name: M2C privileged isolation
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full SHA of the independently reviewed master commit
+        required: true
+        type: string
+      authorize_privileged:
+        description: Authorize synthetic accounts on disposable hosted runners
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  isolation:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'ayushrr-69/AgentGuard' &&
+      github.ref == 'refs/heads/master' &&
+      inputs.authorize_privileged == true &&
+      inputs.reviewed_sha == github.sha
+    environment: m2c-privileged
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: debug
+            asan: 'OFF'
+            tsan: 'OFF'
+          - profile: asan
+            asan: 'ON'
+            tsan: 'OFF'
+          - profile: tsan
+            asan: 'OFF'
+            tsan: 'ON'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build as runner
+        shell: bash
+        env:
+          PROFILE: ${{ matrix.profile }}
+          ASAN: ${{ matrix.asan }}
+          TSAN: ${{ matrix.tsan }}
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ne 0
+          build="/home/runner/agentguard-build/$PROFILE"
+          cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Debug \
+            -DAGENTGUARD_ASAN_UBSAN="$ASAN" -DAGENTGUARD_TSAN="$TSAN"
+          cmake --build "$build" --parallel 2
+          prefix=()
+          if [[ "$PROFILE" == tsan ]]; then prefix=(setarch "$(uname -m)" -R); fi
+          env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+            ASAN_OPTIONS=halt_on_error=1:abort_on_error=1:detect_leaks=1 \
+            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 TSAN_OPTIONS=halt_on_error=1:exitcode=66 \
+            "${prefix[@]}" ctest --test-dir "$build" --output-on-failure --no-tests=error
+      - name: Provision, verify and clean synthetic identities
+        shell: bash
+        env:
+          PROFILE: ${{ matrix.profile }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          AUTHORIZE_PRIVILEGED: ${{ inputs.authorize_privileged }}
+        run: bash scripts/m2c_hosted.sh
