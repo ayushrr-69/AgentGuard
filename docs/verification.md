@@ -12,4 +12,4 @@ Run model behavior experiments separately from security correctness tests. Use s
 
 ## Evidence
 
-Each implementation milestone should report commands, exit codes, changed files, commit SHA, known limitations and CI run links when available. CI should run reproducible tests on the relevant commit and preserve useful failure logs without secrets. M0 has documentation checks only. No runtime tests or CI results are claimed.
+Each implementation milestone should report commands, exit codes, changed files, commit SHA, known limitations and CI run links when available. CI runs the foundation tests in Debug, ASan/UBSan and TSan configurations on Linux. The workflow reports failures directly and requires at least one discovered test. M0 tests cover linked build metadata and C++20 compilation. They provide no evidence of policy or gateway security. See the [README](../README.md) for commands and the Actions tab for actual run results.

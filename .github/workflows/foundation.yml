@@ -1,0 +1,51 @@
+name: Foundation CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debug
+            asan: 'OFF'
+            tsan: 'OFF'
+          - name: ASan-UBSan
+            asan: 'ON'
+            tsan: 'OFF'
+          - name: TSan
+            asan: 'OFF'
+            tsan: 'ON'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          -DAGENTGUARD_ASAN_UBSAN=${{ matrix.asan }}
+          -DAGENTGUARD_TSAN=${{ matrix.tsan }}
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Test
+        if: matrix.tsan == 'OFF'
+        env:
+          ASAN_OPTIONS: halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Test with TSan
+        if: matrix.tsan == 'ON'
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+        # Limit the ASLR workaround to the test process for TSan compatibility.
+        run: setarch "$(uname -m)" -R ctest --test-dir build --output-on-failure --no-tests=error

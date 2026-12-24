@@ -2,6 +2,8 @@
 
 The policy engine is a pure function of the authenticated principal, tool, validated arguments and immutable policy snapshot. Any additional decision input must be explicit. Evaluation has no clock, random, network or filesystem dependency.
 
+The [policy input design](policy-inputs.md) specifies principal and action identifiers, exact resource matching and rule precedence. Resource extraction must be trusted and validated before evaluation.
+
 ## Decisions
 
 1. Reject invalid requests, unknown tools and unsupported policy versions with DENY.

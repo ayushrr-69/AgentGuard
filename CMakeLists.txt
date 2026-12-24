@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.22)
+project(AgentGuard VERSION 0.1.0 LANGUAGES CXX)
+
+option(AGENTGUARD_ASAN_UBSAN "Enable address and undefined behavior sanitizers" OFF)
+option(AGENTGUARD_TSAN "Enable thread sanitizer" OFF)
+
+if(AGENTGUARD_ASAN_UBSAN AND AGENTGUARD_TSAN)
+    message(FATAL_ERROR "ASan/UBSan and TSan cannot be enabled together")
+endif()
+
+if(AGENTGUARD_ASAN_UBSAN OR AGENTGUARD_TSAN)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+        message(FATAL_ERROR "Sanitizer builds require Linux with GCC or Clang")
+    endif()
+    if(AGENTGUARD_ASAN_UBSAN)
+        set(sanitizers "-fsanitize=address,undefined")
+    else()
+        set(sanitizers "-fsanitize=thread")
+    endif()
+    add_compile_options(${sanitizers} -fno-omit-frame-pointer)
+    add_link_options(${sanitizers})
+endif()
+
+add_library(agentguard_foundation STATIC src/foundation.cpp)
+target_include_directories(agentguard_foundation PUBLIC include)
+target_compile_features(agentguard_foundation PUBLIC cxx_std_20)
+set_target_properties(agentguard_foundation PROPERTIES CXX_EXTENSIONS OFF)
+
+function(agentguard_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /Zc:__cplusplus)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+endfunction()
+agentguard_warnings(agentguard_foundation)
+
+include(CTest)
+if(BUILD_TESTING)
+    include(FetchContent)
+    # Ubuntu's upstream source mirror is pinned by its archive hash.
+    FetchContent_Declare(googletest
+        URL https://archive.ubuntu.com/ubuntu/pool/universe/g/googletest/googletest_1.14.0.orig.tar.gz
+        URL_HASH SHA256=b948c3ec67f81b2292dc4742f5a412d4447e157ae90bc6a1aae7f234c1057081
+    )
+    set(gtest_force_shared_crt ON CACHE BOOL "Use shared CRT with GoogleTest" FORCE)
+    set(BUILD_GMOCK OFF CACHE BOOL "GoogleMock is not needed" FORCE)
+    FetchContent_MakeAvailable(googletest)
+    add_executable(foundation_tests tests/foundation_test.cpp)
+    target_link_libraries(foundation_tests PRIVATE agentguard_foundation GTest::gtest_main)
+    set_target_properties(foundation_tests PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(foundation_tests)
+    include(GoogleTest)
+    gtest_discover_tests(foundation_tests DISCOVERY_MODE PRE_TEST)
+endif()
