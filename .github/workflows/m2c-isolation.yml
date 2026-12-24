@@ -58,12 +58,20 @@ jobs:
           cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Debug \
             -DAGENTGUARD_ASAN_UBSAN="$ASAN" -DAGENTGUARD_TSAN="$TSAN"
           cmake --build "$build" --parallel 2
+          ctest_path="$(command -v ctest)"
+          [[ "$ctest_path" == /* ]] || { echo "CTest path is not absolute" >&2; exit 1; }
+          ctest_path="$(readlink -f -- "$ctest_path")"
+          [[ "$ctest_path" == /* && -f "$ctest_path" && -x "$ctest_path" ]] || {
+            echo "CTest executable is invalid" >&2
+            exit 1
+          }
+          clean_env=(/usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C
+            ASAN_OPTIONS=halt_on_error=1:abort_on_error=1:detect_leaks=1
+            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 TSAN_OPTIONS=halt_on_error=1:exitcode=66)
+          "${clean_env[@]}" "$ctest_path" --version
           prefix=()
           if [[ "$PROFILE" == tsan ]]; then prefix=(setarch "$(uname -m)" -R); fi
-          env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
-            ASAN_OPTIONS=halt_on_error=1:abort_on_error=1:detect_leaks=1 \
-            UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 TSAN_OPTIONS=halt_on_error=1:exitcode=66 \
-            "${prefix[@]}" ctest --test-dir "$build" --output-on-failure --no-tests=error
+          "${clean_env[@]}" "${prefix[@]}" "$ctest_path" --test-dir "$build" --output-on-failure --no-tests=error
       - name: Provision, verify and clean synthetic identities
         shell: bash
         env:
