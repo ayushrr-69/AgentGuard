@@ -1,4 +1,4 @@
-name: Foundation CI
+name: AgentGuard CI
 
 on:
   push:
@@ -37,6 +37,16 @@ jobs:
           -DAGENTGUARD_TSAN=${{ matrix.tsan }}
       - name: Build
         run: cmake --build build --parallel 2
+      - name: Verify incompatible sanitizers are rejected
+        if: matrix.asan == 'OFF' && matrix.tsan == 'OFF'
+        shell: bash
+        run: |
+          if output=$(cmake -S . -B invalid-build -DAGENTGUARD_ASAN_UBSAN=ON -DAGENTGUARD_TSAN=ON 2>&1); then
+            echo 'Incompatible sanitizer configuration unexpectedly succeeded'
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          grep -F 'ASan/UBSan and TSan cannot be enabled together' <<< "$output"
       - name: Test
         if: matrix.tsan == 'OFF'
         env:

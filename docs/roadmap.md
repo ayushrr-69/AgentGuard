@@ -5,7 +5,7 @@ Each milestone depends on review and approval of the preceding milestone. Accept
 | Milestone | Scope and deliverables | Acceptance and security gate |
 | --- | --- | --- |
 | M0 | Requirements, architecture, threat model, contracts, policy input design, verification plan, learning guide and minimal C++20/CMake foundation with pinned GoogleTest and CTest | Documents agree and links resolve. Debug, ASan/UBSan and TSan builds and tests pass in supported CI. Incompatible sanitizers are rejected. Workflows use minimal permissions and immutable action pins. Independent review has no blocking findings. |
-| M1 | C++20 policy evaluator using the M0 foundation | Deterministic tests cover default deny, precedence, invalid inputs and all decisions. |
+| M1 | C++20 policy parser, immutable snapshots and deterministic evaluator | Strict bounded parsing, exact matching, precedence, multi-resource decisions, seeded invariants and concurrent reads pass Debug and sanitizer CI. Independent review is required before M2. |
 | M2 | Authenticated gateway, restricted executor and synthetic service | Integration tests prove identity isolation, resource restrictions and failed bypass attempts. |
 | M3 | Approval state, replay protection, budgets, data controls and audit persistence | Tests cover expiry, exact binding, concurrent consumption, limits and audit failures. |
 | M4 | Ollama orchestration and real local model requests | Capture real requests and decisions; model output cannot bypass gateway enforcement. |

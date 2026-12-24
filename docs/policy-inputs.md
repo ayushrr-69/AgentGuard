@@ -1,24 +1,43 @@
-# Policy input design
+# Policy input contract
 
-This is the proposed M1 contract. No evaluator or policy loader exists yet. The gateway will authenticate the caller and construct validated inputs. The future pure evaluator receives the principal, registered action, resolved resources and an immutable policy snapshot.
+The M1 library accepts policy JSON in memory and structured evaluation requests. It does not authenticate principals or extract resources from external tool arguments. A future gateway must do both using trusted context before calling the evaluator.
 
-## Identifiers and resources
+## Schema
 
-- A principal is an opaque, case-sensitive `(issuer, subject)` pair from verified identity. Both fields are nonempty strings. The gateway supplies them from its authentication context. Tool arguments cannot set them.
-- A `tool_id` is a registered, case-sensitive identifier such as `email.send`. The registry maps it to an `action_id`, such as `send`, and a validation and resource-extraction contract. The caller cannot choose an independent action identifier.
-- A resource is a typed pair such as `(email_recipient, recipient@example.test)`. Each action supplies at least one resource through its trusted extractor. For multiple resources, evaluate every resource. Unknown types or missing resources are invalid.
-- M1 uses exact matching of canonical identifiers. No glob, substring, regular expression or path-prefix matching is supported. Each resource type defines its canonical form before use. For email, preserve the local part and normalize the domain to lowercase. Filesystem tools require a separate safe resolution design before use. A string match alone cannot prevent traversal or filesystem races.
+The root has exactly `schema_version` (integer 1), `policy_version` (identifier) and `rules` (array). Each rule has exactly `rule_id`, `effect`, `principal`, `tool_id`, `action_id` and `resource`. A principal has exactly `issuer` and `subject`. A resource has exactly `type` and `id`. Effects are `allow`, `deny` and `require_approval`. See [example](../examples/policy.json).
 
-## Rules and snapshots
+Principal identity is the exact case-sensitive issuer/subject pair. Both are nonempty printable ASCII without spaces, up to 128 bytes. Other identifiers use ASCII letters, digits, `.`, `_`, `:` and `-`, start with a letter or digit and have a maximum length of 128 bytes. Resource IDs use nonempty printable ASCII without spaces, up to 128 bytes. The trusted registry defines resource types and validates their IDs. The synthetic email type requires one `@` and a lowercase domain. Document IDs use the identifier syntax. The caller must supply canonical resource IDs. The library rejects noncanonical values and performs no normalization.
 
-A rule has a unique `rule_id`, `effect` (`deny`, `allow` or `require_approval`), one exact principal, one `tool_id`, one `action_id` and one typed resource. A rule matches only when every field matches. For example, a `require_approval` rule can match the principal `(local, agent-1)`, tool `email.send`, action `send` and resource `(email_recipient, recipient@example.test)`.
+The built-in immutable registry maps `email.send` to `send` and `email_recipient`, `document.read` to `read` and `document_id`, and `document.write` to `write` and `document_id`. Rules must name the matching action and resource type. Requests contain a tool ID and resources; the evaluator derives the action from this same registry. There is no registry injection or alternate registry at evaluation time. These entries describe synthetic operations and provide no adapters.
 
-The policy snapshot contains a schema version, an immutable `policy_version` and a collection of rules. The trusted policy publisher assigns a unique version to each snapshot and must never reuse it for different content. The gateway chooses the snapshot. The client cannot override it. Reject an entire snapshot with duplicate rule IDs, unknown fields, unsupported versions, invalid effects or invalid identifiers. Do not partially load it.
+## Limits and errors
 
-## Evaluation
+Policy input is limited to 1 MiB, 8 nested containers, 4096 rules and 256 bytes per JSON string or key. The tighter identifier limit is 128 bytes. Requests contain 1–64 unique typed resources. These bounds limit memory consumption and linear scan work. JSON must be valid UTF-8. Duplicate keys are rejected as each key is read, before the DOM can overwrite a value. Unknown or missing fields, wrong types, invalid identifiers and duplicate rule IDs reject the entire snapshot. Empty rules are valid and deny all requests.
 
-Validate inputs and reject unknown fields, duplicate keys, invalid encoding and unsupported identifiers. An unknown tool is denied. For valid input, any matching deny rule on any resource yields DENY. Otherwise every resource must match at least one grant. If any resource lacks a grant, return DENY. If any matching grant requires approval, return REQUIRE_APPROVAL. Otherwise return ALLOW.
+`PolicySnapshot::parse` returns a variant of a snapshot or `ParseError` with a stable error code and optional zero-based rule index. Errors omit raw policy values. Unexpected failures such as allocation failure propagate. Callers must fail closed on exceptions.
 
-Use stable reason codes in this order of precedence: `INVALID_REQUEST`, `UNKNOWN_TOOL`, `EXPLICIT_DENY`, `NO_MATCH`, `APPROVAL_REQUIRED`, `PERMITTED`. Invalid snapshots are rejected at load time and never evaluated. Return the snapshot version with a decision when a valid snapshot is available.
+## Ownership and evaluation
 
-Evaluation depends only on explicit inputs and the snapshot. Rule order must not affect the result. No clock, random source, I/O or mutable global state may influence the decision. Approval expiry, replay tracking and execution are stateful gateway responsibilities. See [policy semantics](policy-semantics.md) and [contracts](contracts.md).
+Snapshots own their strings and rules through shared immutable storage. Copies and moves retain valid snapshots, including the source of a move. References returned by accessors remain valid while a snapshot sharing that storage lives. No mutable rule access is exposed. Concurrent reads and evaluations are safe when callers do not concurrently assign to the same snapshot object or mutate request data.
+
+Policy versions identify immutable snapshots. A future trusted publisher must ensure global uniqueness and never reuse a version for different content. The library cannot enforce uniqueness across separate parses. The registry is fixed for the compiled library, so a snapshot cannot be evaluated with an alternate registry.
+
+Rules match exact principal, registered tool, derived action and typed resource. Every resource needs a grant. Any explicit deny wins, then any missing grant denies, then any approval-required grant requires approval. Rule and resource order do not affect the result. No wildcard, prefix or substring matching is supported. See [policy semantics](policy-semantics.md).
+
+## Public API
+
+Include `agentguard/policy.hpp` and link `agentguard_policy`. `PolicySnapshot::parse` accepts a string view and returns `std::variant<PolicySnapshot, ParseError>`. A parse error contains a `ParseErrorCode` and an optional zero-based rule index. Errors include size, depth, string length, JSON syntax, duplicate keys, schema, version, identifier, tool, action, resource, duplicate rule ID and rule count failures. Rule indices are available for rule validation failures. Allocation failures may throw.
+
+`evaluate` accepts a const snapshot and const `Request`. A request contains a `Principal`, tool ID and vector of `Resource` values. The returned `Result` contains `Decision`, `Reason` and the policy version. `to_string` converts the enums to stable uppercase names. `find_tool` returns a pointer to a static definition or null. The snapshot's `version()` and `rules()` views borrow storage from the snapshot.
+
+```cpp
+using namespace agentguard::policy;
+auto parsed = PolicySnapshot::parse(policy_json); // caller supplies JSON bytes
+if (const auto* snapshot = std::get_if<PolicySnapshot>(&parsed)) {
+    Request request{{"local", "agent"}, "document.read", {{"document_id", "public"}}};
+    Result result = evaluate(*snapshot, request);
+    // Dispatch is outside this library. Handle exceptions by denying access.
+}
+```
+
+The [example policy](../examples/policy.json) grants `public`, requires approval for `reviewed` and denies `restricted`. The `PolicyEvaluator` tests demonstrate all three decisions using the actual evaluator. The engine does not prove that request identity or resources are authentic.

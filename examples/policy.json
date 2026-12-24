@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "policy_version": "example-v1",
+  "rules": [
+    {
+      "rule_id": "read-public",
+      "effect": "allow",
+      "principal": { "issuer": "local", "subject": "agent" },
+      "tool_id": "document.read",
+      "action_id": "read",
+      "resource": { "type": "document_id", "id": "public" }
+    },
+    {
+      "rule_id": "read-reviewed",
+      "effect": "require_approval",
+      "principal": { "issuer": "local", "subject": "agent" },
+      "tool_id": "document.read",
+      "action_id": "read",
+      "resource": { "type": "document_id", "id": "reviewed" }
+    },
+    {
+      "rule_id": "read-restricted",
+      "effect": "deny",
+      "principal": { "issuer": "local", "subject": "agent" },
+      "tool_id": "document.read",
+      "action_id": "read",
+      "resource": { "type": "document_id", "id": "restricted" }
+    }
+  ]
+}

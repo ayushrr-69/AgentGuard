@@ -4,7 +4,7 @@ AgentGuard is a proposed model-independent runtime security gateway for AI tool 
 
 ## Status
 
-Milestone 0 contains the design baseline and a minimal C++20 build foundation. The foundation exposes build metadata only. There is no implemented gateway, policy engine, tool executor or model integration. Security properties described here await implementation and verification. M0 requires independent review before M1 begins.
+M1 provides a standalone C++20 policy parser and deterministic evaluator over immutable snapshots. The engine returns ALLOW, DENY or REQUIRE_APPROVAL. It has no authentication, gateway, tool execution or model integration. Its decisions depend on trusted identity and resource inputs. M1 awaits independent review before M2 begins.
 
 ## Architecture
 
@@ -21,6 +21,8 @@ An untrusted agent sends a structured request to the gateway. The gateway authen
 - [Core architecture decision](docs/decisions/0001-core-architecture.md)
 - [Transport and deployment decision](docs/decisions/0002-transport-and-deployment.md)
 - [Beginner learning guide](docs/learning-guide.md)
+- [Synthetic example policy](examples/policy.json)
+- [Security reporting](SECURITY.md)
 
 ## Planned stack
 
@@ -28,7 +30,7 @@ C++20 and CMake for policy evaluation, Python and FastAPI for application integr
 
 ## Development
 
-Install CMake 3.22 or newer and a C++20 compiler. The first configure downloads GoogleTest 1.14.0 from the Ubuntu source mirror and verifies its SHA-256. A network connection is required. Linux with GCC or Clang is required for sanitizer configurations. Normal builds also support MSVC.
+Install CMake 3.22 or newer and a C++20 compiler. The first configure downloads GoogleTest 1.14.0 and nlohmann/json 3.11.3 from the Ubuntu source mirror and verifies their SHA-256 hashes. A network connection is required. Linux with GCC or Clang is required for sanitizer configurations. Normal builds also support MSVC.
 
 ## Build and test
 
@@ -39,6 +41,8 @@ cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/debug --config Debug --parallel 2
 ctest --test-dir build/debug -C Debug --output-on-failure --no-tests=error
 ```
+
+To observe the three decisions through the actual evaluator, run `ctest --test-dir build/debug -C Debug -R PolicyEvaluator --output-on-failure --verbose`. The [API guide](docs/policy-inputs.md#public-api) explains how to call the library. On WSL, keep build directories in the Linux filesystem outside OneDrive.
 
 For Linux sanitizer builds use separate directories.
 

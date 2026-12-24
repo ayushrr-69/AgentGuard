@@ -12,4 +12,27 @@ Run model behavior experiments separately from security correctness tests. Use s
 
 ## Evidence
 
-Each implementation milestone should report commands, exit codes, changed files, commit SHA, known limitations and CI run links when available. CI runs the foundation tests in Debug, ASan/UBSan and TSan configurations on Linux. The workflow reports failures directly and requires at least one discovered test. M0 tests cover linked build metadata and C++20 compilation. They provide no evidence of policy or gateway security. See the [README](../README.md) for commands and the Actions tab for actual run results.
+Each implementation milestone should report commands, exit codes, changed files, commit SHA, known limitations and CI run links when available. CI runs foundation and policy tests in Debug, ASan/UBSan and TSan configurations on Linux. The workflow reports failures directly and requires at least one discovered test. See the [README](../README.md) for commands and the Actions tab for actual run results.
+
+## M1 traceability
+
+| Criterion | Implementation | Test or evidence |
+| --- | --- | --- |
+| M1-01 | `src/policy/parser.cpp` | `PolicyParser` syntax and boundary tests |
+| M1-02 | `src/policy/parser.cpp` | `RejectsSchemaAndRuleErrorsAtomically` |
+| M1-03 | `src/policy/snapshot.cpp` | `OwnsDataAndKeepsMovedFromSnapshotsValid` |
+| M1-04 | `src/policy/evaluator.cpp` | `DefaultAndGrantDecisions` |
+| M1-05 | `src/policy/evaluator.cpp` | `PrecedenceIsIndependentOfOrder` |
+| M1-06 | `src/policy/evaluator.cpp` | `ApprovalOverridesAllowButMissingGrantOverridesApproval` |
+| M1-07 | `src/policy/evaluator.cpp` | `ApprovalOverridesAllowButMissingGrantOverridesApproval` |
+| M1-08 | `src/policy/registry.cpp`, `src/policy/evaluator.cpp` | `MatchesExactPrincipalToolAndResource` |
+| M1-09 | `src/policy/evaluator.cpp` | `PolicyEvaluator` reason assertions |
+| M1-10 | `src/policy/evaluator.cpp` | `PolicyProperties` reordered rules and resources |
+| M1-11 | `src/policy/snapshot.cpp`, `src/policy/evaluator.cpp` | `PolicyConcurrency.SharedSnapshotSupportsConcurrentReads` under TSan |
+| M1-12 | `tests/policy_properties_test.cpp` | `SeededReferenceAndMetamorphicInvariants` |
+| M1-13 | `.github/workflows/foundation.yml` | Debug, ASan-UBSan and TSan jobs |
+| M1-14 | `tests/foundation_test.cpp` | `FoundationBuild` tests |
+| M1-15 | `include/agentguard/policy.hpp` | Library API contains no execution or authentication |
+| M1-16 | `README.md`, `examples/policy.json`, `docs/` | API guide and reproducible CTest commands |
+
+The property test uses seed `0xA61E2027` for 500 generated cases. Its reference model uses sets of resource IDs. The concurrency test uses 8 threads, each evaluating three requests 2000 times, for 48,000 evaluations. These tests cover selected inputs and schedules, not exhaustive fuzzing or a proof of thread safety.

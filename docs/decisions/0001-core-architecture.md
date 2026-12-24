@@ -14,7 +14,7 @@ React and TypeScript support the later dashboard. Ollama supplies local inferenc
 
 C++20 offers explicit control over the core and matches the project's learning goals. Memory safety and interface testing remain necessary. FastAPI makes application integration straightforward while keeping policy decisions in the core. PostgreSQL adds operational cost but provides transactions for concurrent approval claims. React and TypeScript support a typed dashboard at the cost of a separate frontend build. Ollama makes local model experiments practical within hardware limits. MCP adds interoperability and requires the same enforcement on every tool path. Compose improves reproducibility and Mailpit captures local messages. CMake and GoogleTest support portable core builds and deterministic tests. Pytest covers application behavior and GitHub Actions records repeatable CI evidence.
 
-M0 implements the build foundation only. GoogleTest 1.14.0 is fetched from the Ubuntu source mirror with a fixed SHA-256. The foundation library exposes build metadata and has no policy or tool interfaces.
+M0 implemented the build foundation. M1 adds a standalone policy library using nlohmann/json 3.11.3 for bounded parsing. GoogleTest 1.14.0 and nlohmann/json are fetched from the Ubuntu source mirror with fixed SHA-256 hashes. The tool registry is immutable and compiled into the library. No tool adapters are provided.
 
 ## Consequences
 

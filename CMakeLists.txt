@@ -35,6 +35,24 @@ function(agentguard_warnings target)
 endfunction()
 agentguard_warnings(agentguard_foundation)
 
+include(FetchContent)
+FetchContent_Declare(nlohmann_json
+    URL https://archive.ubuntu.com/ubuntu/pool/universe/n/nlohmann-json3/nlohmann-json3_3.11.3.orig.tar.gz
+    URL_HASH SHA256=0d8ef5af7f9794e3263480193c491549b2ba6cc74bb018906202ada498a79406
+)
+set(JSON_BuildTests OFF CACHE BOOL "Disable dependency tests" FORCE)
+set(JSON_Install OFF CACHE BOOL "Disable dependency installation" FORCE)
+FetchContent_MakeAvailable(nlohmann_json)
+
+add_library(agentguard_policy STATIC
+    src/policy/registry.cpp src/policy/snapshot.cpp
+    src/policy/parser.cpp src/policy/evaluator.cpp)
+target_include_directories(agentguard_policy PUBLIC include)
+target_compile_features(agentguard_policy PUBLIC cxx_std_20)
+target_link_libraries(agentguard_policy PRIVATE nlohmann_json::nlohmann_json)
+set_target_properties(agentguard_policy PROPERTIES CXX_EXTENSIONS OFF)
+agentguard_warnings(agentguard_policy)
+
 include(CTest)
 if(BUILD_TESTING)
     include(FetchContent)
@@ -52,4 +70,11 @@ if(BUILD_TESTING)
     agentguard_warnings(foundation_tests)
     include(GoogleTest)
     gtest_discover_tests(foundation_tests DISCOVERY_MODE PRE_TEST)
+    find_package(Threads REQUIRED)
+    add_executable(policy_tests tests/policy_parser_test.cpp tests/policy_evaluator_test.cpp
+        tests/policy_properties_test.cpp tests/policy_concurrency_test.cpp)
+    target_link_libraries(policy_tests PRIVATE agentguard_policy GTest::gtest_main Threads::Threads)
+    set_target_properties(policy_tests PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(policy_tests)
+    gtest_discover_tests(policy_tests DISCOVERY_MODE PRE_TEST)
 endif()
