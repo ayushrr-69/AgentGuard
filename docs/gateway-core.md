@@ -6,7 +6,12 @@ The gateway is an in-process logical enforcement pipeline. A trusted host constr
 
 An external request is untrusted JSON. The bearer credential is supplied separately. The gateway checks the outer size, authenticates possession of the credential, parses strict tool arguments, derives the policy principal from authentication and the resource from the owned validated operation, evaluates the fixed snapshot and dispatches only on ALLOW. The executor receives the same typed operation used to derive the resource. No JSON is reparsed after authorization. REQUIRE_APPROVAL returns without dispatch.
 
-The trusted host provisions random 256-bit credentials. The registry stores SHA-256 digests of their lowercase hexadecimal representation and compares fixed-size digests using OpenSSL's constant-time comparison. A bearer token proves possession only. Theft allows reuse until the host replaces the registry. TLS, rotation, expiry, replay protection and process isolation remain future work. The host must protect and erase provisioning copies of plaintext credentials.
+The trusted host provisions random 256-bit credentials. The registry stores
+SHA-256 digests of their lowercase hexadecimal representation and compares
+fixed-size digests using OpenSSL's constant-time comparison. A bearer token
+proves possession only. M2C binds it to a kernel peer UID. Theft permits
+reuse by that identity. TLS, rotation, expiry and replay protection remain
+future work. The host must protect provisioning copies of plaintext credentials.
 
 ## Request format
 
@@ -20,7 +25,12 @@ Content is UTF-8 without NUL, up to 65,536 bytes. The request is at most 131,072
 
 Authentication failure, invalid input, unsupported tools, DENY and REQUIRE_APPROVAL never dispatch. An executor may report success, a known no-effect failure or an uncertain outcome. An exception after dispatch begins is uncertain. There is no automatic retry. Exceptions before dispatch produce an internal failure. Process termination and severe allocation failure cannot be reliably recovered in-process.
 
-The executor must be thread-safe for concurrent calls. Gateway dependencies are held by shared ownership and must remain logically immutable except for synchronized executor state. Callers must keep the credential and request buffers valid and unchanged during `handle`. The recording executor remains in tests. M2B provides a [Linux filesystem executor](filesystem-executor.md); OS isolation remains M2C work.
+The executor must be thread-safe for concurrent calls. Gateway dependencies
+are held by shared ownership and must remain logically immutable except for
+synchronized executor state. Callers must keep the credential and request
+buffers valid and unchanged during `handle`. The recording executor remains
+in tests. M2B provides a [Linux filesystem executor](filesystem-executor.md)
+and M2C provides [local transport and UID separation](local-transport.md).
 
 ## Lifecycle and concurrency
 

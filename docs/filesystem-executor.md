@@ -64,8 +64,8 @@ Descriptor-relative access reduces path and link attacks under the trusted
 directory assumptions. A hostile process with directory write access can race
 checks or replace files. Privileged host compromise and mount changes are out
 of scope. The gateway and executor share a process, so code with direct access
-to the executor can bypass logical mediation. M2C remains responsible for
-deployment isolation. No fault injection, power-loss testing or exhaustive
+to the executor can bypass logical mediation. M2C verifies selected
+cross-UID restrictions on hosted Linux. No fault injection, power-loss testing or exhaustive
 concurrency proof is claimed.
 
 ## Synthetic demonstration

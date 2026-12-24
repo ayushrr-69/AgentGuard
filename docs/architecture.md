@@ -1,6 +1,11 @@
 # Architecture
 
-M2A implements the in-process authentication, validation, policy and typed dispatch pipeline. M2B adds a Linux [restricted filesystem executor](filesystem-executor.md) for registered documents. Gateway tests retain the recording double. OS isolation remains M2C work. See the [gateway contract](gateway-core.md) for implemented boundaries.
+M2A implements the in-process authentication, validation, policy and typed
+dispatch pipeline. M2B adds a Linux [restricted filesystem executor](filesystem-executor.md).
+M2C adds a [local Unix socket transport](local-transport.md) with kernel UID
+binding and a hosted cross-UID verification procedure. UID separation
+protects the tested resources under the stated permissions. Gateway tests
+retain the recording double. See the [gateway contract](gateway-core.md).
 
 ## Components
 
@@ -17,7 +22,12 @@ flowchart TD
     E -->|Outcome| G
 ```
 
-The gateway owns authentication, request validation, policy invocation, approval consumption and dispatch. The policy engine is a deterministic library with no network access or ambient identity. The executor exposes fixed operations and uses scoped credentials. Protected services enforce their own permissions where applicable. The approval interface authenticates human approvers and displays the exact action. Audit storage is restricted to trusted components.
+The gateway owns authentication, request validation, policy invocation and
+dispatch. The policy engine is a deterministic library with no network
+access or ambient identity. The executor exposes fixed operations. Protected
+services enforce their own permissions where applicable. The diagram also
+shows planned approval and audit boundaries. Approval consumption and durable
+gateway audit enforcement remain future integration work.
 
 The agent and all model output are untrusted. Identity comes from verified credentials at the gateway. The agent cannot access executor credentials, protected service endpoints, the Docker socket or protected host paths. Deployment must enforce these restrictions with separate identities, network access controls and filesystem permissions. A shared network or container alone is insufficient.
 

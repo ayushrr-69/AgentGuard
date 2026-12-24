@@ -1,8 +1,8 @@
 # M2C local transport and hosted isolation
 
-Checkpoint C remains paused. The privileged hosted workflow is prepared for
-independent review and has not been invoked. Do not provision accounts on the
-owner's personal WSL installation.
+M2C is approved following [hosted verification](verification.md#m2c-closure).
+Provision synthetic accounts only on disposable hosted runners. Do not
+provision accounts on the owner's personal WSL installation.
 
 ## Transport and trust
 
@@ -90,11 +90,11 @@ The existing foundation workflow retains its three jobs. The separate
 named repository and master SHA. It requires an explicit authorization
 input and the full independently reviewed SHA matching the dispatched
 commit. It does not run on pull requests. Its token has contents: read only.
-Before first use, the owner must configure the m2c-privileged environment
+Before any further use, the owner must configure the m2c-privileged environment
 with required reviewers and a master deployment restriction. Without those
 settings the environment name alone provides no approval protection.
 Only dispatch after review and authorization. Each profile uses its own
-disposable Ubuntu runner. No hosted run has occurred yet.
+disposable Ubuntu runner. Run 51658519126 passed all three profiles.
 
 The verifier checks direct access denials, authorized reads and writes,
 explicit denials, approval-required outcomes, cross-principal isolation,

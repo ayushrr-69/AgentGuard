@@ -20,7 +20,12 @@ CI runs checks on a clean hosted environment after a push or pull request. The [
 
 ## Trust boundaries
 
-A trust boundary separates components with different authority. Model output and agent requests are untrusted. The gateway core authenticates callers, validates requests and consults the deterministic C++ policy engine. A future restricted executor will perform authorized actions, and protected services must enforce their own permissions. Human approvals and audit records remain future work.
+A trust boundary separates components with different authority. Model output
+and agent requests are untrusted. The gateway authenticates callers,
+validates requests and consults the deterministic C++ policy engine. The
+restricted executor performs authorized file operations. M2C verifies
+selected UID and file permissions on disposable hosted runners. Human
+approval consumption and gateway audit enforcement remain future work.
 
 The agent must lack protected credentials and alternate routes to services. Containers can help separate components, but configuration and host security determine the actual boundary. See the [architecture](architecture.md) and [threat model](threat-model.md) for assumptions. The standalone evaluator implements policy decisions only.
 

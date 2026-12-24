@@ -4,7 +4,10 @@ AgentGuard is a proposed model-independent runtime security gateway for AI tool 
 
 ## Status
 
-M2A provides the in-process authenticated gateway. M2B adds a Linux restricted filesystem executor for registered documents in a trusted private directory. M2C process isolation remains unimplemented. M2B awaits independent review.
+M2 is approved. M2A provides the authenticated gateway, M2B the restricted
+Linux filesystem executor, and M2C the local transport with verified cross-UID
+isolation on disposable hosted runners. This boundary is not a general-purpose
+sandbox. See [M2 verification](docs/verification.md#m2c-closure).
 
 ## Architecture
 
@@ -25,6 +28,7 @@ An untrusted agent sends a structured request to the gateway. The gateway authen
 - [Security reporting](SECURITY.md)
 - [Gateway core contract](docs/gateway-core.md)
 - [Restricted filesystem executor](docs/filesystem-executor.md)
+- [Local transport](docs/local-transport.md)
 
 ## Planned stack
 

@@ -1,6 +1,13 @@
 # Threat model
 
-M2A enforces logical mediation inside a trusted process. M2B restricts file operations to registered documents in a trusted private directory. A hostile directory writer, privileged host compromise or mount changes can defeat these assumptions. Direct executor access can bypass the gateway. Credential theft permits replay. M2C remains responsible for process isolation. See [gateway core](gateway-core.md) and the [storage contract](filesystem-executor.md).
+M2A enforces logical mediation inside a trusted process. M2B restricts file
+operations to registered documents in a trusted private directory. M2C binds
+Unix socket peers to authenticated principals and verifies selected direct
+access denials with distinct Linux UIDs. A hostile directory writer,
+privileged host compromise or mount changes can defeat these assumptions.
+Direct executor access can bypass the gateway. Credential theft permits
+replay within the bound identity. See [gateway core](gateway-core.md),
+the [storage contract](filesystem-executor.md) and [local transport](local-transport.md).
 
 ## Assets and actors
 
@@ -30,4 +37,9 @@ The trusted computing base includes the gateway, policy engine, executor, approv
 
 ## Residual risk
 
-Universal prompt-injection prevention is outside the guarantee. An allowed action can still be harmful under an overly broad policy. Approvers can be deceived, services can contain bugs and privileged host compromise defeats isolation. Containers provide useful isolation features with configuration-dependent limits. Demonstrations use synthetic data and local services only. All mitigations remain planned until verified.
+Universal prompt-injection prevention is outside the guarantee. An allowed
+action can still be harmful under an overly broad policy. Approvers can be
+deceived, services can contain bugs and privileged host compromise defeats
+isolation. M2C verifies selected filesystem and peer boundaries on hosted
+Linux runners. UID separation does not confine network access, syscalls,
+resource consumption or all filesystem access. Demonstrations use synthetic data.

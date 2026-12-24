@@ -92,3 +92,14 @@ document. Each read must match a complete permitted version. The test exercises
 selected schedules. Permission failure before temporary creation is tested
 under a non-root user. Post-rename sync failure and power-loss recovery have
 not been fault-injected or crash-tested.
+
+## M2C closure
+
+M2C was independently approved at
+`7f337d1152908c4a0f0f0dc9091495f54be22321`.
+The [hosted isolation run](https://github.com/ayushrr-69/AgentGuard/actions/runs/51658519126)
+passed Debug, ASan/UBSan and TSan with 63/63 tests each and completed
+cross-UID provisioning, isolation checks and cleanup. The
+[ordinary CI run](https://github.com/ayushrr-69/AgentGuard/actions/runs/51657861415)
+also passed all three suites. See [closure evidence](m2c-provisioning-review.md)
+for the tested boundary and remaining limitations.

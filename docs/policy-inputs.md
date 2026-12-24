@@ -1,6 +1,9 @@
 # Policy input contract
 
-The M1 library accepts policy JSON in memory and structured evaluation requests. It does not authenticate principals or extract resources from external tool arguments. A future gateway must do both using trusted context before calling the evaluator.
+The M1 library accepts policy JSON in memory and structured evaluation
+requests. It does not authenticate principals or extract resources from
+external tool arguments. The M2 gateway does both using trusted context
+before calling the evaluator.
 
 ## Schema
 
