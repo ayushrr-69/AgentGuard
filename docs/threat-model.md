@@ -1,5 +1,7 @@
 # Threat model
 
+M2A enforces logical mediation inside a trusted process. It cannot prevent a hostile process or code with direct executor access from bypassing it. Credential theft permits replay. M2B and M2C must establish restricted resource access and process isolation. See [gateway core](gateway-core.md).
+
 ## Assets and actors
 
 Assets include service credentials, restricted data, policy integrity, approval authority, execution budgets and audit records. Actors include an untrusted agent, an attacker controlling retrieved content or tool arguments, an authenticated human approver and a trusted operator.

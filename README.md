@@ -4,7 +4,7 @@ AgentGuard is a proposed model-independent runtime security gateway for AI tool 
 
 ## Status
 
-M1 provides a standalone C++20 policy parser and deterministic evaluator over immutable snapshots. The engine returns ALLOW, DENY or REQUIRE_APPROVAL. It has no authentication, gateway, tool execution or model integration. Its decisions depend on trusted identity and resource inputs. M1 awaits independent review before M2 begins.
+M2A provides an in-process authenticated gateway core around the C++20 policy engine. It validates document requests and dispatches only allowed operations to a trusted typed executor. Only test doubles exist today. Filesystem enforcement and process isolation remain M2B and M2C work. M2A awaits independent review.
 
 ## Architecture
 
@@ -23,6 +23,7 @@ An untrusted agent sends a structured request to the gateway. The gateway authen
 - [Beginner learning guide](docs/learning-guide.md)
 - [Synthetic example policy](examples/policy.json)
 - [Security reporting](SECURITY.md)
+- [Gateway core contract](docs/gateway-core.md)
 
 ## Planned stack
 
@@ -31,6 +32,8 @@ C++20 and CMake for policy evaluation, Python and FastAPI for application integr
 ## Development
 
 Install CMake 3.22 or newer and a C++20 compiler. The first configure downloads GoogleTest 1.14.0 and nlohmann/json 3.11.3 from the Ubuntu source mirror and verifies their SHA-256 hashes. A network connection is required. Linux with GCC or Clang is required for sanitizer configurations. Normal builds also support MSVC.
+
+The gateway also requires OpenSSL 3.x development headers and libcrypto. On Ubuntu install `libssl-dev`. CMake resolves the system library, whose patch version can vary by platform.
 
 ## Build and test
 
@@ -43,6 +46,8 @@ ctest --test-dir build/debug -C Debug --output-on-failure --no-tests=error
 ```
 
 To observe the three decisions through the actual evaluator, run `ctest --test-dir build/debug -C Debug -R PolicyEvaluator --output-on-failure --verbose`. The [API guide](docs/policy-inputs.md#public-api) explains how to call the library. On WSL, keep build directories in the Linux filesystem outside OneDrive.
+
+To demonstrate gateway dispatch with the recording test double, run `ctest --test-dir build/debug -C Debug -R GatewayDispatch --output-on-failure --verbose`. See the [gateway contract](docs/gateway-core.md) for the API and its limits.
 
 For Linux sanitizer builds use separate directories.
 

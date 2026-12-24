@@ -20,7 +20,7 @@ CI runs checks on a clean hosted environment after a push or pull request. The [
 
 ## Trust boundaries
 
-A trust boundary separates components with different authority. Model output and agent requests are untrusted. The planned gateway will authenticate callers, validate requests and consult the deterministic C++ policy engine. A restricted executor will perform only authorized actions, and protected services will enforce their own permissions. Human approvals and audit records will be handled by trusted components.
+A trust boundary separates components with different authority. Model output and agent requests are untrusted. The gateway core authenticates callers, validates requests and consults the deterministic C++ policy engine. A future restricted executor will perform authorized actions, and protected services must enforce their own permissions. Human approvals and audit records remain future work.
 
 The agent must lack protected credentials and alternate routes to services. Containers can help separate components, but configuration and host security determine the actual boundary. See the [architecture](architecture.md) and [threat model](threat-model.md) for assumptions. The standalone evaluator implements policy decisions only.
 
@@ -28,7 +28,7 @@ The agent must lack protected credentials and alternate routes to services. Cont
 
 A pure function returns a result from its inputs without changing external state. `evaluate` uses a snapshot, principal, tool and resources. Determinism means the same inputs produce the same decision and reason, even when rules or resources are reordered. No clock or random generator participates.
 
-A principal is an issuer and subject pair. Both must match exactly. The future gateway will establish identity. A trusted tool registry maps known tool IDs to actions and resource types. A caller cannot choose an action independently. The current registry describes synthetic tools only.
+A principal is an issuer and subject pair. Both must match exactly. The gateway establishes identity through its authenticator. A trusted tool registry maps known tool IDs to actions and resource types. A caller cannot choose an action independently. The current registry describes synthetic tools only.
 
 A policy snapshot owns validated rules. Immutability keeps them from changing while readers evaluate them. Concurrent read-only evaluation can share a snapshot. Callers must avoid modifying a request or assigning to the same snapshot object while another thread reads it.
 
@@ -39,3 +39,17 @@ Strict parsing rejects unexpected fields and types. JSON objects can contain rep
 Randomized invariant tests generate synthetic cases using a fixed seed. Repeating the seed reproduces the sequence with the same standard library implementation. A reference implementation uses sets to independently compute expected results. The tests compare results and check transformations such as rule reordering.
 
 For R rules and Q requested resources, the evaluator scans up to R rules per resource and checks duplicates in O(Q²) time. Its additional working space is constant apart from the returned version string. Parsing stores the input DOM and validated rules within documented limits. These tests and sanitizers exercise selected paths and do not prove universal security or thread safety.
+
+## Gateway fundamentals
+
+Authentication establishes which principal possesses a credential. Authorization decides whether that principal may perform a particular operation. A bearer credential is usable by whoever possesses it. It does not establish the inherent identity of a model or human.
+
+Cryptographically secure randomness makes tokens hard to predict. OpenSSL generates 32 random bytes and the gateway encodes them as 64 lowercase hexadecimal characters. The registry stores SHA-256 digests. Constant-time comparison avoids stopping at the first differing digest byte. The registry checks every entry. The host must still protect plaintext tokens and prevent theft.
+
+External JSON and credentials are untrusted. Strict schemas reject extra fields and duplicate keys. The gateway derives the principal from authentication and the resource from a validated document ID. It holds the decoded operation in an owned representation and passes that same operation to the executor after policy approval.
+
+A confused deputy is a trusted component tricked into using its authority for an untrusted caller. Complete mediation means every protected operation must pass through authorization. Failing closed means errors never grant access. A future isolated deployment must prevent routes around the gateway.
+
+Dependency injection supplies the authenticator and executor when the trusted host constructs the gateway. A recording test double records calls in memory so tests can check exact arguments and counts. It provides no filesystem protection. C++ private members help preserve invariants, while process isolation and OS permissions protect boundaries against hostile code.
+
+An ALLOW decision permits dispatch. Execution may still fail. If an executor throws after dispatch starts, a side effect may have occurred. The gateway reports an uncertain outcome and does not retry. See [gateway core](gateway-core.md) for the current scope.

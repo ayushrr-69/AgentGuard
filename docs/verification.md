@@ -36,3 +36,27 @@ Each implementation milestone should report commands, exit codes, changed files,
 | M1-16 | `README.md`, `examples/policy.json`, `docs/` | API guide and reproducible CTest commands |
 
 The property test uses seeds `0xA61E2027` and `0x5EED2027` for 300 cases each. It covers three tools, two issuers, two subjects and both resource types. Its reference model uses sets of resource IDs. The concurrency test uses 8 threads, each evaluating three requests 2000 times, for 48,000 evaluations. These tests cover selected inputs and schedules, not exhaustive fuzzing or a proof of thread safety.
+
+## M2A traceability
+
+| Criterion | Implementation | Evidence |
+| --- | --- | --- |
+| M2A-01 | `src/gateway/authentication.cpp` | `GatewayAuthentication.MapsOnlyRegisteredCredentials` |
+| M2A-02 | `src/gateway/request_parser.cpp` | `GatewayRequest.RejectsMalformedAndInjectedFieldsWithoutDispatch`, `EnforcesDocumentAndContentBoundaries` |
+| M2A-03 | `src/gateway/request_parser.cpp` | Injection tests and `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor` |
+| M2A-04 | `src/gateway/gateway.cpp` | `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor` |
+| M2A-05 | `src/gateway/gateway.cpp` | `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor`, M1 suite |
+| M2A-06 | `src/gateway/gateway.cpp` | `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor` |
+| M2A-07 | `src/gateway/gateway.cpp` | `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor` |
+| M2A-08 | `src/gateway/gateway.cpp` | `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor` |
+| M2A-09 | `src/gateway/request_parser.cpp` | `GatewayRequest.RejectsUnsupportedRegisteredTools` |
+| M2A-10 | `src/gateway/gateway.cpp` | `GatewayRequest.RejectsMalformedAndInjectedFieldsWithoutDispatch`, `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor` |
+| M2A-11 | `src/gateway/gateway.cpp` | `GatewayDispatch.FailuresAreNotSuccessAndNeverRetried` |
+| M2A-12 | `src/gateway/authentication.cpp`, `src/gateway/gateway.cpp` | `GatewayAuthentication.RejectsAmbiguousAndInvalidRegistrations`, `GatewayDispatch.InvalidInitializationAndPreDispatchExceptionFailClosed` |
+| M2A-13 | `src/gateway/` | `GatewayConcurrency.SharedGatewayKeepsIdentityAndOperationsIsolated` under TSan |
+| M2A-14 | `tests/` | `FoundationBuild`, `PolicyParser`, `PolicyEvaluator`, `PolicyProperties`, `PolicyConcurrency` |
+| M2A-15 | `.github/workflows/foundation.yml` | Debug, ASan-UBSan and TSan jobs on the submitted commit |
+| M2A-16 | `docs/gateway-core.md`, `docs/learning-guide.md` | `GatewayDispatch.OnlyAuthorizedExactOperationsReachExecutor` verbose output |
+| M2A-17 | `include/agentguard/gateway.hpp`, `src/gateway/` | Typed in-process interface and source review |
+
+The gateway concurrency test uses 8 threads and 100 iterations per thread. Each iteration submits 8 requests, including 3 authorized requests. It checks 6,400 outcomes and 2,400 recorded invocations. TSan covers the exercised schedules only. The recording executor has no filesystem access.
