@@ -1,6 +1,6 @@
 # Threat model
 
-M2A enforces logical mediation inside a trusted process. It cannot prevent a hostile process or code with direct executor access from bypassing it. Credential theft permits replay. M2B and M2C must establish restricted resource access and process isolation. See [gateway core](gateway-core.md).
+M2A enforces logical mediation inside a trusted process. M2B restricts file operations to registered documents in a trusted private directory. A hostile directory writer, privileged host compromise or mount changes can defeat these assumptions. Direct executor access can bypass the gateway. Credential theft permits replay. M2C remains responsible for process isolation. See [gateway core](gateway-core.md) and the [storage contract](filesystem-executor.md).
 
 ## Assets and actors
 
@@ -20,7 +20,7 @@ The trusted computing base includes the gateway, policy engine, executor, approv
 | Identity spoofing | Derive principal from verified authentication. |
 | Unauthorized tool access | Default deny, explicit grants and independent service restrictions. |
 | Argument substitution | Validate and bind approval to the immutable action. |
-| Path traversal and filesystem races | Prefer fixed resource IDs and restricted handles; enforce permissions at access time. |
+| Path traversal and filesystem races | M2B maps fixed IDs to checked files using a trusted directory descriptor. Hostile directory writers remain outside the contract. |
 | SQL or command injection | Fixed operations, parameterized queries and no shell interpolation. |
 | Replay and approval races | Expiry, single-use state and atomic consumption and dispatch control. |
 | Data exfiltration | Restrict destinations and data flows; minimize sensitive output. |

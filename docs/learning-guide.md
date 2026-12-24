@@ -55,3 +55,14 @@ Dependency injection supplies the authenticator and executor when the trusted ho
 An ALLOW decision permits dispatch. Execution may still fail. If an executor throws after dispatch starts, a side effect may have occurred. The gateway reports an uncertain outcome and does not retry. See [gateway core](gateway-core.md) for the current scope.
 
 The gateway cannot be copied or moved, so moving it cannot leave a usable object with missing dependencies. Several threads can call `handle` while the gateway remains alive. A custom authenticator must support concurrent reads with stable identities, and a custom executor must protect shared mutable state. The concurrency test gives each write a unique payload and checks each recorded document/payload pair exactly once.
+
+## Restricted files
+
+A file descriptor is a process-local handle to an opened file or directory.
+The M2B executor keeps a directory descriptor and opens registered filenames
+relative to it. Linux no-follow flags and file metadata checks help reject
+links and special files. The host still needs to protect the directory from
+other writers. A mutex serializes operations in one executor. Writes prepare
+a complete temporary file, sync it and rename it over the old file. Readers
+therefore see complete versions under the documented storage assumptions.
+Run the synthetic demo using the commands in the [storage guide](filesystem-executor.md).

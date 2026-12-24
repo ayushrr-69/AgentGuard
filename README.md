@@ -4,7 +4,7 @@ AgentGuard is a proposed model-independent runtime security gateway for AI tool 
 
 ## Status
 
-M2A provides an in-process authenticated gateway core around the C++20 policy engine. It validates document requests and dispatches only allowed operations to a trusted typed executor. Only test doubles exist today. Filesystem enforcement and process isolation remain M2B and M2C work. M2A awaits independent review.
+M2A provides the in-process authenticated gateway. M2B adds a Linux restricted filesystem executor for registered documents in a trusted private directory. M2C process isolation remains unimplemented. M2B awaits independent review.
 
 ## Architecture
 
@@ -24,6 +24,7 @@ An untrusted agent sends a structured request to the gateway. The gateway authen
 - [Synthetic example policy](examples/policy.json)
 - [Security reporting](SECURITY.md)
 - [Gateway core contract](docs/gateway-core.md)
+- [Restricted filesystem executor](docs/filesystem-executor.md)
 
 ## Planned stack
 
@@ -48,6 +49,8 @@ ctest --test-dir build/debug -C Debug --output-on-failure --no-tests=error
 To observe the three decisions through the actual evaluator, run `ctest --test-dir build/debug -C Debug -R PolicyEvaluator --output-on-failure --verbose`. The [API guide](docs/policy-inputs.md#public-api) explains how to call the library. On WSL, keep build directories in the Linux filesystem outside OneDrive.
 
 To demonstrate gateway dispatch with the recording test double, run `ctest --test-dir build/debug -C Debug -R GatewayDispatch --output-on-failure --verbose`. See the [gateway contract](docs/gateway-core.md) for the API and its limits.
+
+On Linux, run `filesystem_demo` from the build directory to exercise synthetic files. See the [filesystem guide](docs/filesystem-executor.md) for WSL commands and storage assumptions.
 
 For Linux sanitizer builds use separate directories.
 

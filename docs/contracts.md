@@ -2,6 +2,10 @@
 
 The implemented M2A in-process request contract uses `tool` and `arguments` with the credential passed separately. See [gateway core](gateway-core.md) for exact schemas and limits. The following versioned wire examples remain future transport designs.
 
+M2B implements the typed executor interface for registered Linux files. The
+host supplies the immutable ID mapping and private storage directory. See the
+[filesystem contract](filesystem-executor.md) for permissions and outcomes.
+
 These JSON examples describe a proposed versioned contract. No wire protocol is implemented in M0.
 
 ## Request

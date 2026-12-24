@@ -1,6 +1,6 @@
 # Architecture
 
-M2A implements the in-process authentication, validation, policy and typed dispatch pipeline. The executor used in tests is a recording double. Real restricted filesystem execution and OS isolation remain M2B and M2C work. See the [gateway contract](gateway-core.md) for implemented boundaries.
+M2A implements the in-process authentication, validation, policy and typed dispatch pipeline. M2B adds a Linux [restricted filesystem executor](filesystem-executor.md) for registered documents. Gateway tests retain the recording double. OS isolation remains M2C work. See the [gateway contract](gateway-core.md) for implemented boundaries.
 
 ## Components
 

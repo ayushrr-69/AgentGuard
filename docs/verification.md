@@ -62,3 +62,33 @@ The property test uses seeds `0xA61E2027` and `0x5EED2027` for 300 cases each. I
 The gateway concurrency test uses 8 threads and 100 iterations per thread. Each iteration submits 8 requests, including 3 authorized requests. It checks 6,400 outcomes and 2,400 recorded invocations. Each thread writes to its own authorized document with a unique deterministic payload per iteration. The test checks every expected document/payload pair exactly once and rejects duplicates and unexpected pairs. TSan covers the exercised schedules only. The recording executor has no filesystem access.
 
 The F1 lifecycle regression is checked at compile time in `tests/gateway_dispatch_test.cpp` using copy/move construction and assignment traits. The existing initialization test checks null dependency rejection. F2 is covered by `GatewayConcurrency.SharedGatewayKeepsIdentityAndOperationsIsolated`.
+
+## M2B traceability
+
+All tests below are in `tests/filesystem_executor_test.cpp`. The implementation
+is in `src/filesystem/executor.cpp` and the host API in
+`include/agentguard/filesystem_executor.hpp`. Tests use native Linux temporary
+directories and run in each CI configuration. The original 29 tests remain.
+
+| Requirement | Test or evidence |
+| --- | --- |
+| Authorized read and replacement | `AuthorizedAndRejectedOperationsPreserveFiles` |
+| Explicit/default denial, approval, credentials, cross-principal | `AuthorizedAndRejectedOperationsPreserveFiles` |
+| Unregistered IDs and path syntax | `RejectsUnregisteredAndPathSyntax` |
+| Symlinks and hard links | `RejectsSymbolicAndHardLinksWithoutChangingTargets` |
+| Directories, FIFO, socket and missing files | `RejectsSpecialFilesAndMissingDocumentsWithoutBlocking` |
+| Directory permissions, mapping aliases and invalid files | `RejectsInvalidInitializationAndAliases` |
+| Size, UTF-8, NUL and identifier bounds | `EnforcesContentAndIdentifierBoundaries` |
+| Descriptor lifetime and ordinary failure cleanup | `CleansDescriptorsAndTemporaryFilesOnOrdinaryFailures` |
+| Concurrent complete versions and document association | `ConcurrentOperationsObserveCompleteAssociatedContents` |
+| Uncertain outcomes and no retries | Gateway `FailuresAreNotSuccessAndNeverRetried`; executor conservatively marks rename/sync failures uncertain |
+| Demo and boundary assumptions | `examples/filesystem_demo.cpp`, [storage contract](filesystem-executor.md) |
+| Preservation of M0–M2A | Existing 29 tests in the complete CTest suite |
+| Hosted security checks | [CI workflow](../.github/workflows/foundation.yml) requires filesystem test discovery and runs the full suite |
+
+The concurrency test uses three writers and three readers, with a barrier
+before work. Two writers share one document and the third writes a second
+document. Each read must match a complete permitted version. The test exercises
+selected schedules. Permission failure before temporary creation is tested
+under a non-root user. Post-rename sync failure and power-loss recovery have
+not been fault-injected or crash-tested.

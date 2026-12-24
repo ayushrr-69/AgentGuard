@@ -41,6 +41,15 @@ jobs:
           -DAGENTGUARD_TSAN=${{ matrix.tsan }}
       - name: Build
         run: cmake --build build --parallel 2
+      - name: Require filesystem security tests
+        shell: bash
+        run: |
+          set -o pipefail
+          prefix=()
+          if [ "${{ matrix.tsan }}" = "ON" ]; then
+            prefix=(setarch "$(uname -m)" -R)
+          fi
+          "${prefix[@]}" ctest --test-dir build -N -R '^FilesystemTest\.' | grep -E 'Total Tests: [1-9][0-9]*'
       - name: Verify incompatible sanitizers are rejected
         if: matrix.asan == 'OFF' && matrix.tsan == 'OFF'
         shell: bash
@@ -63,3 +72,6 @@ jobs:
           TSAN_OPTIONS: halt_on_error=1
         # Limit the ASLR workaround to the test process for TSan compatibility.
         run: setarch "$(uname -m)" -R ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Run synthetic filesystem demonstration
+        if: matrix.asan == 'OFF' && matrix.tsan == 'OFF'
+        run: ./build/filesystem_demo

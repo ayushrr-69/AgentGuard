@@ -20,7 +20,7 @@ Content is UTF-8 without NUL, up to 65,536 bytes. The request is at most 131,072
 
 Authentication failure, invalid input, unsupported tools, DENY and REQUIRE_APPROVAL never dispatch. An executor may report success, a known no-effect failure or an uncertain outcome. An exception after dispatch begins is uncertain. There is no automatic retry. Exceptions before dispatch produce an internal failure. Process termination and severe allocation failure cannot be reliably recovered in-process.
 
-The executor must be thread-safe for concurrent calls. Gateway dependencies are held by shared ownership and must remain logically immutable except for synchronized executor state. Callers must keep the credential and request buffers valid and unchanged during `handle`. The recording executor exists only in tests. Real filesystem access and OS isolation remain M2B and M2C work.
+The executor must be thread-safe for concurrent calls. Gateway dependencies are held by shared ownership and must remain logically immutable except for synchronized executor state. Callers must keep the credential and request buffers valid and unchanged during `handle`. The recording executor remains in tests. M2B provides a [Linux filesystem executor](filesystem-executor.md); OS isolation remains M2C work.
 
 ## Lifecycle and concurrency
 
