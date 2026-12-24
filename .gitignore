@@ -1,0 +1,47 @@
+# C++ build products
+build/
+build-*/
+out/
+CMakeFiles/
+CMakeCache.txt
+Testing/
+*.obj
+*.o
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# JavaScript
+node_modules/
+dist/
+coverage/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+
+# Generated experiments and editors
+artifacts/
+results/local/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

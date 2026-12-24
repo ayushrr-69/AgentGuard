@@ -1,0 +1,39 @@
+# Contracts
+
+These JSON examples describe a proposed versioned contract. No wire protocol is implemented in M0.
+
+## Request
+
+```json
+{
+  "schema_version": 1,
+  "request_id": "example-request-001",
+  "tool": "email.send",
+  "arguments": {
+    "to": "recipient@example.test",
+    "subject": "Synthetic update",
+    "body": "Local demonstration only."
+  }
+}
+```
+
+The gateway obtains the principal from verified credentials and selects the policy snapshot. Neither is trusted from caller arguments. Request IDs are correlation values scoped to the authenticated principal and validated server-side. Approval references are opaque server-issued values passed through a separately authenticated approval flow.
+
+## Decision
+
+```json
+{
+  "schema_version": 1,
+  "request_id": "example-request-001",
+  "decision": "REQUIRE_APPROVAL",
+  "reason_code": "APPROVAL_REQUIRED",
+  "policy_version": "example-policy-v1",
+  "approval_reference": "example-opaque-reference"
+}
+```
+
+The reference is present only for an approval workflow and is never sufficient without authentication and binding checks. A decision is not a reusable execution credential.
+
+## Validation and binding
+
+Define an allowlisted schema and size limits per tool. Reject unknown fields, duplicate JSON keys, invalid encoding and unsupported versions. Define a single canonical representation for validated arguments, including string and number handling, before implementing approval binding. Reject ambiguous representations. Use established serialization and cryptographic libraries if hashing is needed. Store the immutable validated action server-side and dispatch that same action. Policy versions must identify immutable snapshots.
