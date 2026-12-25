@@ -28,6 +28,10 @@ The database and its journal must be protected from other writers.
 SQLite opens the final path with NOFOLLOW. Parent directory integrity,
 permissions, backups and encryption at rest are the host's responsibility.
 Network filesystems and hostile database files are outside the contract.
+Create a new owner-only directory for synthetic databases. Do not change
+permissions on existing user directories. The Linux tests use mkdtemp
+to create private directories atomically. Windows tests create a new
+directory with a protected owner-only DACL.
 
 ## Schema and migration
 
@@ -78,6 +82,36 @@ audit reads return at most 128 rows. The database page limit is 16384
 4096-byte pages. A rollback journal can require additional temporary disk
 space. Caller-controlled transaction duration and filesystem latency are
 not hard real-time bounds.
+
+## Audit pagination
+
+`read_audit_page(correlation, limit, after_sequence)` orders records by
+increasing sequence using the correlation/sequence index. Zero starts
+the scan. Negative cursors are invalid. Any nonnegative signed 64-bit
+cursor is accepted, including the maximum value, which returns an empty
+page. Limits range from 1 to 128. A cursor is an exclusive sequence
+boundary, not a record count or an authorization token.
+
+If another matching record exists when the page is read, `next_cursor`
+contains the last returned sequence. Pass it back with the same correlation
+to continue. Pages are separate reads and do not pin a snapshot. New
+committed events can appear on later pages. When `next_cursor` is absent,
+the scan has reached the current end. To poll later, use the last returned
+sequence as the next exclusive boundary. The append API assigns increasing
+sequences and never deletes records. External edits or deletions violate
+the trusted database contract.
+
+Commit errors never trigger an automatic retry. A failed commit reports
+COMMIT_UNCERTAIN and attempts rollback. A rollback failure marks the
+connection unhealthy. Inspect durable state before any explicit retry.
+The busy-commit regression holds a reader's shared lock in DELETE journal
+mode, checks the SQLite busy code, and verifies the rolled-back state from
+another connection.
+
+Result extraction checks SQLite storage types before requesting the
+corresponding representation and byte count. Empty BLOBs remain distinct
+from NULL. Malformed state or audit values fail closed. See
+[SQLite result extraction](https://www.sqlite.org/c3ref/column_blob.html).
 
 The store requires DELETE journaling and synchronous EXTRA. Durability
 depends on the filesystem and storage honoring sync operations. See

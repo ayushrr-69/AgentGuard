@@ -153,3 +153,18 @@ mutex try-locks with a monotonic deadline. All final runs passed.
 The synthetic storage demo exited 0 after reopening the database.
 The [ordinary CI workflow](../.github/workflows/foundation.yml) installs
 and records SQLite packages and requires storage test discovery.
+
+### M3A focused corrections
+
+| Finding | Regression evidence |
+| --- | --- |
+| F1 | `Storage.AuditCursorTraversesAppendsWithoutGaps` reads 190 matching events with interleaved correlations and appends between pages. It checks cursor bounds and strict sequence ordering. |
+| F2 | `Storage.CommitBusyRollsBackWithoutRetry` holds a separate reader lock through commit, checks SQLITE_BUSY and COMMIT_UNCERTAIN, then inspects durable state on another connection. `Storage.MultipleStoresSerializeIndependentWriters` exercises three independent connections. |
+| F3 | `Storage.ExtractsEmptyAndBinaryBlobsAndRejectsWrongTypes` and `Storage.RejectsMalformedStoredAuditFields` exercise synthetic malformed values. Allocation failure is handled but not fault-injected. |
+| F4 | `Storage.FixtureDirectoryIsPrivate` checks Linux permissions. Fixtures create new private directories without changing existing directories. |
+
+All 75 previous tests remain. The final local Debug, ASan/UBSan and TSan
+configurations each passed 81/81 tests. Configure, build and CTest exited
+0 for every profile. The commands and environment are the same as in the
+M3A local results above. TSan used process-local setarch. The Windows
+directory ACL path has not been verified in WSL.

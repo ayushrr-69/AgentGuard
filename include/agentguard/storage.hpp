@@ -53,6 +53,11 @@ struct AuditRecord {
     std::int64_t sequence;
     AuditEvent event;
 };
+struct AuditPage {
+    std::vector<AuditRecord> records;
+    // Present when another record existed at the time this page was read.
+    std::optional<std::int64_t> next_cursor;
+};
 
 // One serialized connection per Store. Separate stores may open the same
 // trusted local file. Transactions are thread-affine and must be destroyed on
@@ -89,6 +94,9 @@ public:
     [[nodiscard]] std::optional<std::string> get_state(std::string_view key);
     [[nodiscard]] std::vector<AuditRecord> read_audit(std::string_view correlation,
                                                      std::size_t limit = max_audit_page);
+    // Zero starts the scan. Continue with the returned sequence cursor.
+    [[nodiscard]] AuditPage read_audit_page(std::string_view correlation, std::size_t limit = max_audit_page,
+                                            std::int64_t after_sequence = 0);
 private:
     std::shared_ptr<Impl> impl_;
 };

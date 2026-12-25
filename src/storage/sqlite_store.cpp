@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -85,15 +86,37 @@ public:
         fail(rc);
     }
     void done() { if (row()) throw Error(ErrorCode::storage_failure); }
-    std::int64_t number(int col) const { return sqlite3_column_int64(stmt_, col); }
-    std::string bytes(int col) const {
-        const int size = sqlite3_column_bytes(stmt_, col);
-        const auto* p = static_cast<const char*>(sqlite3_column_blob(stmt_, col));
-        if (size == 0) return {};
-        if (!p || size < 0) fail(sqlite3_errcode(db_));
-        return {p, static_cast<std::size_t>(size)};
+    std::int64_t number(int col) const {
+        require_type(col, SQLITE_INTEGER);
+        return sqlite3_column_int64(stmt_, col);
     }
+    std::string text_value(int col, std::size_t limit) const { return value(col, SQLITE_TEXT, limit); }
+    std::string blob_value(int col, std::size_t limit) const { return value(col, SQLITE_BLOB, limit); }
 private:
+    void require_type(int col, int expected) const {
+        if (sqlite3_column_type(stmt_, col) != expected) throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
+    }
+    std::string value(int col, int type, std::size_t limit) const {
+        require_type(col, type);
+        // Request the representation first, then its byte count. Check NOMEM
+        // immediately on a suspect result before any other SQLite call.
+        const void* p = type == SQLITE_TEXT ? static_cast<const void*>(sqlite3_column_text(stmt_, col))
+                                            : sqlite3_column_blob(stmt_, col);
+        if (!p) {
+            const int rc = sqlite3_errcode(db_);
+            if ((rc & 0xff) == SQLITE_NOMEM) fail(rc);
+            if (type == SQLITE_TEXT) throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
+        }
+        const int size = sqlite3_column_bytes(stmt_, col);
+        if (size == 0) {
+            const int rc = sqlite3_errcode(db_);
+            if ((rc & 0xff) == SQLITE_NOMEM) fail(rc);
+            return {};
+        }
+        if (!p || size < 0 || static_cast<std::size_t>(size) > limit)
+            throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
+        return {static_cast<const char*>(p), static_cast<std::size_t>(size)};
+    }
     sqlite3* db_;
     int& budget_;
     sqlite3_stmt* stmt_ = nullptr;
@@ -159,7 +182,8 @@ struct Store::Impl {
     void rollback() noexcept {
         if (db && !sqlite3_get_autocommit(db)) {
             budget = 100;
-            if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK) healthy = false;
+            if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK ||
+                !sqlite3_get_autocommit(db)) healthy = false;
         }
     }
     std::unique_lock<std::mutex> lock() {
@@ -180,7 +204,7 @@ struct Store::Impl {
         for (const auto& [name, sql] : expected) {
             auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
             s.text(1, name);
-            if (!s.row() || s.bytes(0) != sql) throw Error(ErrorCode::unsupported_schema);
+            if (!s.row() || s.text_value(0, 4096) != sql) throw Error(ErrorCode::unsupported_schema);
             s.done();
         }
     }
@@ -208,7 +232,7 @@ struct Store::Impl {
         auto s = statement("SELECT value FROM state_records WHERE key=?1");
         s.text(1, key);
         if (!s.row()) return {};
-        auto value = s.bytes(0);
+        auto value = s.blob_value(0, max_state_value);
         s.done();
         return value;
     }
@@ -235,7 +259,7 @@ Store::Store(const std::string& path) : impl_(std::make_shared<Impl>()) {
     }, &impl_->budget);
     {
         auto mode = impl_->statement("PRAGMA journal_mode");
-        if (!mode.row() || mode.bytes(0) != "delete") throw Error(ErrorCode::unsupported_schema);
+        if (!mode.row() || mode.text_value(0, 32) != "delete") throw Error(ErrorCode::unsupported_schema);
     }
     impl_->exec("PRAGMA synchronous=EXTRA");
     if (impl_->scalar("PRAGMA synchronous") != 3 || impl_->scalar("PRAGMA page_size") != 4096)
@@ -283,12 +307,18 @@ void Store::Transaction::append_audit(const AuditEvent& event) {
     scope_->require_active();
     try {
         if (!valid_event(event)) throw Error(ErrorCode::invalid_input);
+        // BEGIN IMMEDIATE excludes other writers. Avoid SQLite's random
+        // rowid fallback when the maximum signed rowid has been reached.
+        const auto last = scope_->impl->scalar("SELECT coalesce(max(sequence),0) FROM audit_events");
+        if (last < 0) throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
+        if (last == std::numeric_limits<std::int64_t>::max()) throw Error(ErrorCode::operation_limit);
         auto s = scope_->impl->statement(
-            "INSERT INTO audit_events(correlation,kind,outcome,timestamp_ms) VALUES(?1,?2,?3,?4)");
-        s.text(1, event.correlation);
-        s.integer(2, static_cast<int>(event.kind));
-        s.integer(3, static_cast<int>(event.outcome));
-        s.integer(4, event.timestamp_ms);
+            "INSERT INTO audit_events(sequence,correlation,kind,outcome,timestamp_ms) VALUES(?1,?2,?3,?4,?5)");
+        s.integer(1, last + 1);
+        s.text(2, event.correlation);
+        s.integer(3, static_cast<int>(event.kind));
+        s.integer(4, static_cast<int>(event.outcome));
+        s.integer(5, event.timestamp_ms);
         s.done();
     } catch (const Error& e) {
         scope_->failed = true;
@@ -319,21 +349,36 @@ std::optional<std::string> Store::get_state(std::string_view key) {
     return impl_->get(key);
 }
 std::vector<AuditRecord> Store::read_audit(std::string_view correlation, std::size_t limit) {
-    if (!valid_correlation(correlation) || limit == 0 || limit > max_audit_page)
+    return read_audit_page(correlation, limit).records;
+}
+AuditPage Store::read_audit_page(std::string_view correlation, std::size_t limit, std::int64_t after_sequence) {
+    if (!valid_correlation(correlation) || limit == 0 || limit > max_audit_page || after_sequence < 0)
         throw Error(ErrorCode::invalid_input);
     auto lock = impl_->lock();
     auto s = impl_->statement(
         "SELECT sequence,correlation,kind,outcome,timestamp_ms FROM audit_events "
-        "WHERE correlation=?1 ORDER BY sequence LIMIT ?2");
+        "WHERE correlation=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3");
     s.text(1, correlation);
-    s.integer(2, static_cast<std::int64_t>(limit));
-    std::vector<AuditRecord> result;
+    s.integer(2, after_sequence);
+    s.integer(3, static_cast<std::int64_t>(limit + 1));
+    AuditPage page;
+    auto previous = after_sequence;
     while (s.row()) {
-        AuditEvent event{s.bytes(1), static_cast<AuditKind>(s.number(2)),
-                         static_cast<AuditOutcome>(s.number(3)), s.number(4)};
-        if (!valid_event(event)) throw Error(ErrorCode::storage_failure);
-        result.push_back({s.number(0), std::move(event)});
+        const auto sequence = s.number(0);
+        const auto kind = s.number(2);
+        const auto outcome = s.number(3);
+        if (sequence <= previous || kind < 1 || kind > 3 || outcome < 1 || outcome > 7)
+            throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
+        AuditEvent event{s.text_value(1, 32), static_cast<AuditKind>(kind),
+                         static_cast<AuditOutcome>(outcome), s.number(4)};
+        if (!valid_event(event)) throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
+        if (page.records.size() == limit) {
+            page.next_cursor = previous;
+            break;
+        }
+        page.records.push_back({sequence, std::move(event)});
+        previous = sequence;
     }
-    return result;
+    return page;
 }
 }  // namespace agentguard::storage

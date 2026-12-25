@@ -3,11 +3,23 @@
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
+#include <array>
 #include <atomic>
+#include <barrier>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <limits>
+#include <memory>
 #include <random>
 #include <thread>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <sddl.h>
+#endif
 
 namespace {
 using namespace agentguard::storage;
@@ -17,12 +29,31 @@ AuditEvent decision() { return {correlation, AuditKind::decision, AuditOutcome::
 struct Temporary {
     std::filesystem::path directory;
     Temporary() {
+#ifndef _WIN32
+        auto pattern = (std::filesystem::temp_directory_path() / "agentguard-storage-XXXXXX").string();
+        if (!::mkdtemp(pattern.data())) throw std::runtime_error("cannot create private synthetic directory");
+        directory = pattern;
+#else
         std::random_device random;
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        // Protected DACL granting full access to the directory owner only.
+        if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                L"D:P(A;OICI;FA;;;OW)", SDDL_REVISION_1, &descriptor, nullptr))
+            throw std::runtime_error("cannot create private directory ACL");
+        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
         for (int i = 0; i < 100; ++i) {
             directory = std::filesystem::temp_directory_path() / ("agentguard-storage-" + std::to_string(random()));
-            if (std::filesystem::create_directory(directory)) return;
+            const bool created = CreateDirectoryW(directory.c_str(), &attributes) != 0;
+            const auto error = GetLastError();
+            if (created) {
+                LocalFree(descriptor);
+                return;
+            }
+            if (error != ERROR_ALREADY_EXISTS) break;
         }
+        LocalFree(descriptor);
         throw std::runtime_error("cannot create synthetic directory");
+#endif
     }
     ~Temporary() { std::error_code ignored; std::filesystem::remove_all(directory, ignored); }
     std::string path() const { return (directory / "test.db").string(); }
@@ -222,5 +253,161 @@ TEST(Storage, AuditSchemaExcludesFreeTextAndSecrets) {
     EXPECT_STREQ(reinterpret_cast<const char*>(sqlite3_column_text(statement, 1)), correlation.c_str());
     EXPECT_EQ(sqlite3_step(statement), SQLITE_DONE);
     sqlite3_finalize(statement);
+}
+TEST(Storage, AuditCursorTraversesAppendsWithoutGaps) {
+    Temporary temp;
+    Store store(temp.path());
+    const std::string other(32, 'f');
+    {
+        auto tx = store.begin();
+        for (int i = 1; i <= 170; ++i) {
+            auto event = decision();
+            event.timestamp_ms = i;
+            tx.append_audit(event);
+            event.correlation = other;
+            tx.append_audit(event);
+        }
+        tx.commit();
+    }
+    auto page = store.read_audit_page(correlation);
+    ASSERT_EQ(page.records.size(), max_audit_page);
+    ASSERT_TRUE(page.next_cursor);
+    EXPECT_EQ(*page.next_cursor, page.records.back().sequence);
+    {
+        auto tx = store.begin();
+        for (int i = 171; i <= 190; ++i) {
+            auto event = decision();
+            event.timestamp_ms = i;
+            tx.append_audit(event);
+        }
+        tx.commit();
+    }
+    std::vector<AuditRecord> records = page.records;
+    while (page.next_cursor) {
+        page = store.read_audit_page(correlation, 31, *page.next_cursor);
+        records.insert(records.end(), page.records.begin(), page.records.end());
+    }
+    ASSERT_EQ(records.size(), 190U);
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        EXPECT_EQ(records[i].event.timestamp_ms, static_cast<std::int64_t>(i + 1));
+        if (i) { EXPECT_GT(records[i].sequence, records[i - 1].sequence); }
+    }
+    EXPECT_TRUE(store.read_audit_page(correlation, 1, records.back().sequence).records.empty());
+    EXPECT_TRUE(store.read_audit_page(correlation, 1, std::numeric_limits<std::int64_t>::max()).records.empty());
+    expect_error(ErrorCode::invalid_input, [&] { (void)store.read_audit_page(correlation, 1, -1); });
+    expect_error(ErrorCode::invalid_input, [&] { (void)store.read_audit_page(correlation, 0); });
+    expect_error(ErrorCode::invalid_input, [&] { (void)store.read_audit_page(correlation, max_audit_page + 1); });
+}
+TEST(Storage, CommitBusyRollsBackWithoutRetry) {
+    Temporary temp;
+    Store store(temp.path());
+    { auto tx = store.begin(); tx.put_state("baseline", "original"); tx.commit(); }
+    Raw reader(temp.path());
+    reader.exec("BEGIN; SELECT value FROM state_records WHERE key='baseline'");
+    {
+        auto tx = store.begin();
+        tx.put_state("baseline", "changed");
+        tx.put_state("partial", "value");
+        tx.append_audit(decision());
+        try {
+            tx.commit();
+            FAIL() << "commit unexpectedly succeeded while reader held a shared lock";
+        } catch (const Error& e) {
+            EXPECT_EQ(e.code(), ErrorCode::commit_uncertain);
+            EXPECT_EQ(e.sqlite_code(), SQLITE_BUSY);
+        }
+        expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
+    }
+    reader.exec("ROLLBACK");
+    {
+        Store inspection(temp.path());
+        EXPECT_EQ(inspection.get_state("baseline"), std::optional<std::string>("original"));
+        EXPECT_FALSE(inspection.get_state("partial"));
+        EXPECT_TRUE(inspection.read_audit(correlation).empty());
+    }
+    // A new explicit transaction is usable after the confirmed rollback.
+    auto next = store.begin();
+    next.put_state("explicit", "new");
+    next.commit();
+    EXPECT_EQ(store.get_state("explicit"), std::optional<std::string>("new"));
+}
+TEST(Storage, MultipleStoresSerializeIndependentWriters) {
+    Temporary temp;
+    std::array<std::unique_ptr<Store>, 3> stores;
+    for (auto& store : stores) store = std::make_unique<Store>(temp.path());
+    std::barrier start(3);
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    for (std::size_t i = 0; i < stores.size(); ++i) threads.emplace_back([&, i] {
+        start.arrive_and_wait();
+        for (int j = 0; j < 8; ++j) {
+            bool complete = false;
+            for (int attempt = 0; attempt < 10 && !complete; ++attempt) {
+                bool began = false;
+                try {
+                    auto tx = stores[i]->begin();
+                    began = true;
+                    tx.put_state("worker" + std::to_string(i), std::to_string(j));
+                    tx.append_audit(decision());
+                    tx.commit();
+                    complete = true;
+                } catch (const Error& e) {
+                    // Only a failed BEGIN may be retried in this test.
+                    if (began || e.code() != ErrorCode::busy) break;
+                } catch (...) { break; }
+            }
+            if (!complete) ++failures;
+        }
+    });
+    for (auto& thread : threads) thread.join();
+    EXPECT_EQ(failures.load(), 0);
+    EXPECT_EQ(stores[0]->read_audit(correlation).size(), 24U);
+    for (std::size_t i = 0; i < stores.size(); ++i)
+        EXPECT_EQ(stores[0]->get_state("worker" + std::to_string(i)), std::optional<std::string>("7"));
+}
+TEST(Storage, ExtractsEmptyAndBinaryBlobsAndRejectsWrongTypes) {
+    Temporary temp;
+    Store store(temp.path());
+    {
+        auto tx = store.begin();
+        tx.put_state("empty", "");
+        tx.put_state("binary", std::string_view("a\0b", 3));
+        tx.commit();
+    }
+    EXPECT_EQ(store.get_state("empty"), std::optional<std::string>(""));
+    EXPECT_EQ(store.get_state("binary"), std::optional<std::string>(std::string("a\0b", 3)));
+    Raw raw(temp.path());
+    // Simulate malformed storage in this synthetic database without changing
+    // SQLite globally or using writable_schema.
+    raw.exec("DROP TABLE state_records; CREATE TABLE state_records(key TEXT PRIMARY KEY,value);"
+             "INSERT INTO state_records VALUES('null',NULL),('text','wrong'),('number',42),('large',zeroblob(1025))");
+    for (const auto key : {"null", "text", "number", "large"})
+        expect_error(ErrorCode::storage_failure, [&] { (void)store.get_state(key); });
+}
+TEST(Storage, RejectsMalformedStoredAuditFields) {
+    Temporary temp;
+    Store store(temp.path());
+    Raw raw(temp.path());
+    raw.exec("DROP TABLE audit_events; CREATE TABLE audit_events(sequence,correlation,kind,outcome,timestamp_ms)");
+    const std::string prefix = "INSERT INTO audit_events VALUES(";
+    for (const auto values : {"1,'00112233445566778899aabbccddeeff',NULL,1,1)",
+                              "1,'00112233445566778899aabbccddeeff','1',1,1)",
+                              "1,'00112233445566778899aabbccddeeff',99,1,1)",
+                              "1,'00112233445566778899aabbccddeeff',1,1,0)",
+                              "1,'00112233445566778899aabbccddeeff',1,'1',1)"}) {
+        raw.exec("DELETE FROM audit_events");
+        raw.exec((prefix + values).c_str());
+        expect_error(ErrorCode::storage_failure, [&] { (void)store.read_audit_page(correlation); });
+    }
+}
+TEST(Storage, FixtureDirectoryIsPrivate) {
+    Temporary temp;
+#ifndef _WIN32
+    const auto permissions = std::filesystem::status(temp.directory).permissions();
+    EXPECT_EQ(permissions & (std::filesystem::perms::group_all | std::filesystem::perms::others_all),
+              std::filesystem::perms::none);
+#else
+    EXPECT_TRUE(std::filesystem::is_directory(temp.directory));
+#endif
 }
 }  // namespace
