@@ -168,3 +168,30 @@ configurations each passed 81/81 tests. Configure, build and CTest exited
 0 for every profile. The commands and environment are the same as in the
 M3A local results above. TSan used process-local setarch. The Windows
 directory ACL path has not been verified in WSL.
+
+## M3B approval verification
+
+The `Approval` tests cover lifecycle, trusted authority, self-approval,
+binding substitutions, expiry, clock rollback, deny precedence, scoped
+replay IDs, limits, concurrent claims, audit failure, uncertain commit
+and v1 migration. The commit-uncertainty test holds a separate SQLite
+reader through commit, then inspects the rolled-back state. Migration
+failure uses a synthetic invalid v1 audit row and checks that version
+and data remain unchanged. See [durable approvals](m3-approvals.md)
+for the security boundary and demonstration.
+
+The local non-root Ubuntu 22.04 Debug, ASan/UBSan and TSan runs each
+passed 102/102 tests, including the 81 existing tests and 21 new approval
+tests. Configure, build and CTest each exited 0. TSan used process-local
+`setarch "$(uname -m)" -R`. The synthetic approval demo exited 0.
+Build and test commands follow the M3A section above. The ordinary hosted
+run is recorded in the M3B review report.
+
+| Acceptance | Evidence |
+| --- | --- |
+| Lifecycle and authority | `Approval.LifecyclePersistsClaimAndRejectsReplay`, `RequiresTrustedHumanAndRejectsSelfApproval`, `AuthorityReceivesExactApprovalAndDecision`, `RejectionIsTerminal` |
+| Time and binding | `ExpiryIsExclusiveAndClockRollbackFailsClosed`, `PendingExpiresAtDecision`, `BindsEveryActionField`, `CanonicalArgumentsAreOrderedAndUnambiguous`, `RejectsStaleSnapshotAndAcceptsCanonicalVersionIdentifiers` |
+| Policy and replay | `ExplicitDenyCannotBeOverridden`, `RequestIdsAreScopedAndConflictsRetained` |
+| Atomicity | `ConcurrentConsumptionOneStore`, `ConcurrentConsumptionIndependentStores`, `AuditFailureRollsBackClaimAndConsumption`, `CommitUncertainDoesNotRetryOrPersistPartialClaim` |
+| Migration and limits | `MigratesV1WithoutLosingStateOrAudit`, `FailedMigrationLeavesOriginalDatabaseIntact`, `CapacityExhaustionNeverEvictsReplayRecords`, `RejectsInvalidAndOversizedInputsWithoutTruncation`, `AcceptsBoundaryContentAndRequestId` |
+| Data exclusion | `AuditAndApprovalRowsContainNoPlaintextPayloadOrProof` |

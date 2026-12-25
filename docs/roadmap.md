@@ -8,7 +8,7 @@ Each milestone depends on review and approval of the preceding milestone. Accept
 | M1 | C++20 policy parser, immutable snapshots and deterministic evaluator | Strict bounded parsing, exact matching, precedence, multi-resource decisions, seeded invariants and concurrent reads pass Debug and sanitizer CI. Independent review is required before M2. |
 | M2 — approved | M2A authenticated gateway core, M2B restricted filesystem executor, M2C local transport and UID separation | Hosted cross-UID access, authorization, capability and cleanup checks passed. See [closure evidence](verification.md#m2c-closure). |
 | M3A | Durable transactional storage and audit foundation | Versioned schema, bounded operations, atomic writes, failure handling and persistence tests. |
-| M3B | Human approval state, expiry, exact action binding and replay protection | Concurrent consumption and replay tests, stale policy rejection and exact binding. |
+| M3B — awaiting review | Human approval state, expiry, exact action binding and replay protection | Concurrent consumption and replay tests, stale policy rejection and exact binding. |
 | M3C | Execution budgets and data controls | Atomic budget claims and data restriction tests. |
 | M3D | Integration, failure handling and crash recovery | Pre-dispatch audit and claim integration, uncertain outcomes and recovery tests. |
 | M4 | Ollama orchestration and real local model requests | Capture real requests and decisions; model output cannot bypass gateway enforcement. |

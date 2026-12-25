@@ -1,6 +1,10 @@
 #include "agentguard/storage.hpp"
+#include "agentguard/approval.hpp"
 
 #include <sqlite3.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -14,7 +18,7 @@
 namespace agentguard::storage {
 namespace {
 constexpr int application_id = 0x41474744;
-constexpr int schema_version = 1;
+constexpr int schema_version = 2;
 constexpr auto lock_timeout = std::chrono::milliseconds(250);
 constexpr char state_sql[] =
     "CREATE TABLE state_records (key TEXT PRIMARY KEY NOT NULL CHECK(length(key) BETWEEN 1 AND 64),"
@@ -26,6 +30,25 @@ constexpr char audit_sql[] =
     "CHECK((kind=1 AND outcome IN (1,2,3)) OR (kind=2 AND outcome=4) OR "
     "(kind=3 AND outcome IN (5,6,7)))) STRICT";
 constexpr char index_sql[] = "CREATE INDEX audit_correlation ON audit_events(correlation,sequence)";
+constexpr char audit_v2_sql[] =
+    "CREATE TABLE audit_events (sequence INTEGER PRIMARY KEY,correlation TEXT NOT NULL "
+    "CHECK(length(correlation)=32 AND correlation NOT GLOB '*[^0-9a-f]*'),"
+    "kind INTEGER NOT NULL,outcome INTEGER NOT NULL,timestamp_ms INTEGER NOT NULL CHECK(timestamp_ms>0),"
+    "CHECK((kind=1 AND outcome IN (1,2,3)) OR (kind=2 AND outcome=4) OR "
+    "(kind=3 AND outcome IN (5,6,7)) OR (kind=4 AND outcome=8))) STRICT";
+constexpr char requests_sql[] =
+    "CREATE TABLE approval_requests (issuer TEXT NOT NULL,subject TEXT NOT NULL,request_id TEXT NOT NULL,"
+    "digest BLOB NOT NULL CHECK(length(digest)=32),claimed INTEGER NOT NULL CHECK(claimed IN (0,1)),"
+    "PRIMARY KEY(issuer,subject,request_id)) STRICT";
+constexpr char approvals_sql[] =
+    "CREATE TABLE approvals (id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=32),"
+    "issuer TEXT NOT NULL,subject TEXT NOT NULL,request_id TEXT NOT NULL,"
+    "digest BLOB NOT NULL CHECK(length(digest)=32),state INTEGER NOT NULL CHECK(state BETWEEN 1 AND 5),"
+    "expires INTEGER NOT NULL CHECK(expires>0),approver_issuer TEXT NOT NULL,approver_subject TEXT NOT NULL,"
+    "UNIQUE(issuer,subject,request_id)) STRICT";
+constexpr char clock_sql[] =
+    "CREATE TABLE approval_clock (singleton INTEGER PRIMARY KEY CHECK(singleton=1),"
+    "last_ms INTEGER NOT NULL CHECK(last_ms>=0)) STRICT";
 
 [[noreturn]] void fail(int rc) {
     const int primary = rc & 0xff;
@@ -58,6 +81,7 @@ bool valid_event(const AuditEvent& e) {
     case AuditKind::execution_result:
         return e.outcome == AuditOutcome::succeeded || e.outcome == AuditOutcome::failed_no_effect ||
                e.outcome == AuditOutcome::uncertain;
+    case AuditKind::approval_claim: return e.outcome == AuditOutcome::claimed;
     }
     return false;
 }
@@ -144,6 +168,7 @@ std::string_view to_string(AuditKind k) noexcept {
     case AuditKind::decision: return "DECISION";
     case AuditKind::dispatch_intent: return "DISPATCH_INTENT";
     case AuditKind::execution_result: return "EXECUTION_RESULT";
+    case AuditKind::approval_claim: return "APPROVAL_CLAIM";
     }
     return "UNKNOWN";
 }
@@ -156,6 +181,7 @@ std::string_view to_string(AuditOutcome o) noexcept {
     case AuditOutcome::succeeded: return "SUCCEEDED";
     case AuditOutcome::failed_no_effect: return "FAILED_NO_EFFECT";
     case AuditOutcome::uncertain: return "UNCERTAIN";
+    case AuditOutcome::claimed: return "CLAIMED";
     }
     return "UNKNOWN";
 }
@@ -196,16 +222,29 @@ struct Store::Impl {
         if (!healthy) throw Error(ErrorCode::storage_failure);
         return guard;
     }
-    void verify_schema() {
+    void verify_schema(int version) {
         constexpr std::array<std::pair<const char*, const char*>, 3> expected{{
             {"state_records", state_sql}, {"audit_events", audit_sql}, {"audit_correlation", index_sql}}};
-        if (scalar("SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") != 3)
+        if (scalar("SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") != (version == 1 ? 3 : 6))
             throw Error(ErrorCode::unsupported_schema);
         for (const auto& [name, sql] : expected) {
             auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
             s.text(1, name);
-            if (!s.row() || s.text_value(0, 4096) != sql) throw Error(ErrorCode::unsupported_schema);
+            const auto* wanted = version == 2 && std::string_view(name) == "audit_events" ? audit_v2_sql : sql;
+            if (!s.row() || s.text_value(0, 4096) != wanted) throw Error(ErrorCode::unsupported_schema);
             s.done();
+        }
+        if (version == 2) {
+            constexpr std::array<std::pair<const char*, const char*>, 3> extra{{
+                {"approval_requests", requests_sql}, {"approvals", approvals_sql}, {"approval_clock", clock_sql}}};
+            for (const auto& [name, sql] : extra) {
+                auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
+                s.text(1, name);
+                if (!s.row() || s.text_value(0, 4096) != sql) throw Error(ErrorCode::unsupported_schema);
+                s.done();
+            }
+            if (scalar("SELECT count(*) FROM approval_clock WHERE singleton=1 AND last_ms>=0") != 1)
+                throw Error(ErrorCode::unsupported_schema);
         }
     }
     void initialize() {
@@ -220,10 +259,24 @@ struct Store::Impl {
                 exec(index_sql);
                 exec("PRAGMA application_id=0x41474744");
                 exec("PRAGMA user_version=1");
-            } else if (app != application_id || version != schema_version) {
+            } else if (app != application_id || (version != 1 && version != schema_version)) {
                 throw Error(ErrorCode::unsupported_schema);
             }
-            verify_schema();
+            if (version != schema_version) {
+                verify_schema(1);
+                exec("DROP INDEX audit_correlation");
+                exec("ALTER TABLE audit_events RENAME TO audit_events_v1");
+                exec(audit_v2_sql);
+                exec("INSERT INTO audit_events SELECT * FROM audit_events_v1");
+                exec("DROP TABLE audit_events_v1");
+                exec(index_sql);
+                exec(requests_sql);
+                exec(approvals_sql);
+                exec(clock_sql);
+                exec("INSERT INTO approval_clock VALUES(1,0)");
+                exec("PRAGMA user_version=2");
+            }
+            verify_schema(schema_version);
             exec("COMMIT");
         } catch (...) { rollback(); throw; }
     }
@@ -367,7 +420,7 @@ AuditPage Store::read_audit_page(std::string_view correlation, std::size_t limit
         const auto sequence = s.number(0);
         const auto kind = s.number(2);
         const auto outcome = s.number(3);
-        if (sequence <= previous || kind < 1 || kind > 3 || outcome < 1 || outcome > 7)
+        if (sequence <= previous || kind < 1 || kind > 4 || outcome < 1 || outcome > 8)
             throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
         AuditEvent event{s.text_value(1, 32), static_cast<AuditKind>(kind),
                          static_cast<AuditOutcome>(outcome), s.number(4)};
@@ -382,3 +435,266 @@ AuditPage Store::read_audit_page(std::string_view correlation, std::size_t limit
     return page;
 }
 }  // namespace agentguard::storage
+
+namespace agentguard::approval {
+namespace {
+using Code = approval::ErrorCode;
+using storage::valid_correlation;
+
+[[noreturn]] void invalid() { throw Error(Code::invalid_input); }
+bool identifier(std::string_view s, std::size_t max) {
+    if (s.empty() || s.size() > max) return false;
+    for (char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')) return false;
+    return true;
+}
+bool principal_part(std::string_view s) {
+    return !s.empty() && s.size() <= policy::max_identifier_bytes &&
+        std::all_of(s.begin(), s.end(), [](char c) { return c >= '!' && c <= '~'; });
+}
+bool policy_version(std::string_view s) {
+    auto alnum = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    };
+    if (s.empty() || s.size() > policy::max_identifier_bytes || !alnum(s.front())) return false;
+    for (char c : s) if (!alnum(c) && c != '.' && c != '_' && c != ':' && c != '-') return false;
+    return true;
+}
+bool document_id(std::string_view s) {
+    auto alnum = [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    };
+    if (!identifier(s, policy::max_identifier_bytes) || !alnum(s.front()) ||
+        s.find('.') != std::string_view::npos) return false;
+    std::string upper(s);
+    for (auto& c : upper) if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    return upper != "CON" && upper != "PRN" && upper != "AUX" && upper != "NUL" &&
+        !(upper.size() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) &&
+          upper[3] >= '1' && upper[3] <= '9');
+}
+void field(std::string& out, std::string_view value) {
+    const auto n = static_cast<std::uint32_t>(value.size());
+    for (int shift = 24; shift >= 0; shift -= 8)
+        out.push_back(static_cast<char>((n >> shift) & 0xffU));
+    out.append(value);
+}
+// Version 1 has a single canonical resource and a fixed argument schema for
+// each supported tool. All values are bounded before encoding.
+std::string digest(const Action& a) {
+    const auto* tool = policy::find_tool(a.tool_id);
+    if (!tool || a.action_id != tool->action_id || !principal_part(a.principal.issuer) ||
+        !principal_part(a.principal.subject) || !policy_version(a.policy_version) ||
+        a.resources.size() != 1 || a.arguments.size() > 2) invalid();
+    const auto& resource = a.resources.front();
+    if (resource.type != tool->resource_type || resource.id.empty() ||
+        resource.id.size() > policy::max_identifier_bytes) invalid();
+    for (const auto& [name, value] : a.arguments)
+        if (!identifier(name, 32) || value.size() > max_content_bytes) invalid();
+    auto args = a.arguments;
+    std::sort(args.begin(), args.end());
+    for (std::size_t i = 0; i < args.size(); ++i)
+        if (!identifier(args[i].first, 32) || args[i].second.size() > max_content_bytes ||
+            (i && args[i-1].first == args[i].first)) invalid();
+    auto arg = [&](std::string_view key) -> const std::string& {
+        for (const auto& [name, value] : args) if (name == key) return value;
+        invalid();
+    };
+    const bool email = a.tool_id == "email.send";
+    const bool write = a.tool_id == "document.write";
+    if (args.size() != (a.tool_id == "document.read" ? 1U : 2U)) invalid();
+    if (arg(email ? "recipient" : "document_id") != resource.id ||
+        (!email && !document_id(resource.id))) invalid();
+    if (email || write) {
+        const auto& content = arg(email ? "body" : "content");
+        if (content.find('\0') != std::string::npos) invalid();
+        try { (void)nlohmann::json(content).dump(); }
+        catch (const nlohmann::json::exception&) { invalid(); }
+    }
+    std::string encoded;
+    field(encoded, "agentguard-action-v1");
+    field(encoded, a.principal.issuer); field(encoded, a.principal.subject);
+    field(encoded, a.tool_id); field(encoded, a.action_id);
+    field(encoded, resource.type); field(encoded, resource.id);
+    field(encoded, a.policy_version);
+    for (const auto& [key, value] : args) { field(encoded, key); field(encoded, value); }
+    std::array<unsigned char, 32> hash{};
+    unsigned int size = 0;
+    if (EVP_Digest(encoded.data(), encoded.size(), hash.data(), &size, EVP_sha256(), nullptr) != 1 ||
+        size != hash.size()) throw Error(Code::crypto_failure);
+    return {reinterpret_cast<const char*>(hash.data()), hash.size()};
+}
+std::string new_id() {
+    std::array<unsigned char, 16> bytes{};
+    if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) throw Error(Code::crypto_failure);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string out;
+    for (auto byte : bytes) { out += hex[byte >> 4]; out += hex[byte & 15]; }
+    return out;
+}
+void require_policy(const Action& a, const policy::PolicySnapshot& snapshot) {
+    if (a.policy_version != snapshot.version()) throw Error(Code::binding_mismatch);
+    const auto result = policy::evaluate(snapshot, {a.principal, a.tool_id, a.resources});
+    if (result.decision == policy::Decision::deny) throw Error(Code::policy_denied);
+    if (result.decision != policy::Decision::require_approval) throw Error(Code::approval_not_required);
+}
+template<class Db> std::int64_t advance_clock(Db& db, const Clock& clock) {
+    const auto now = clock.now_ms();
+    if (now <= 0 || now < db.scalar("SELECT last_ms FROM approval_clock WHERE singleton=1"))
+        throw Error(Code::clock_rollback);
+    auto s = db.statement("UPDATE approval_clock SET last_ms=?1 WHERE singleton=1");
+    s.integer(1, now); s.done();
+    return now;
+}
+template<class Db> void set_state(Db& db, std::string_view id, State state,
+                                   const policy::Principal& approver = {}) {
+    if (approver.issuer.empty()) {
+        auto s = db.statement("UPDATE approvals SET state=?1 WHERE id=?2");
+        s.integer(1, static_cast<int>(state)); s.text(2, id); s.done();
+    } else {
+        auto s = db.statement("UPDATE approvals SET state=?1,approver_issuer=?2,approver_subject=?3 WHERE id=?4");
+        s.integer(1, static_cast<int>(state)); s.text(2, approver.issuer);
+        s.text(3, approver.subject); s.text(4, id); s.done();
+    }
+}
+struct Record {
+    policy::Principal principal;
+    std::string request_id, hash;
+    State state;
+    std::int64_t expires;
+};
+template<class Db> Record read_record(Db& db, std::string_view id) {
+    if (!valid_correlation(id)) invalid();
+    auto s = db.statement("SELECT issuer,subject,request_id,digest,state,expires FROM approvals WHERE id=?1");
+    s.text(1, id);
+    if (!s.row()) throw Error(Code::not_found);
+    Record r{{s.text_value(0, 128), s.text_value(1, 128)}, s.text_value(2, max_request_id),
+             s.blob_value(3, 32), static_cast<State>(s.number(4)), s.number(5)};
+    s.done();
+    if (!principal_part(r.principal.issuer) || !principal_part(r.principal.subject) ||
+        !identifier(r.request_id, max_request_id) || r.hash.size() != 32 ||
+        static_cast<int>(r.state) < 1 || static_cast<int>(r.state) > 5 || r.expires <= 0)
+        throw storage::Error(storage::ErrorCode::storage_failure);
+    return r;
+}
+template<class Db> std::pair<std::string, bool> read_binding(Db& db, const policy::Principal& p,
+                                                              std::string_view request_id) {
+    auto s = db.statement("SELECT digest,claimed FROM approval_requests WHERE issuer=?1 AND subject=?2 AND request_id=?3");
+    s.text(1, p.issuer); s.text(2, p.subject); s.text(3, request_id);
+    if (!s.row()) throw Error(Code::not_found);
+    auto hash = s.blob_value(0, 32);
+    const auto claimed = s.number(1);
+    s.done();
+    if (hash.size() != 32 || (claimed != 0 && claimed != 1))
+        throw storage::Error(storage::ErrorCode::storage_failure);
+    return {std::move(hash), claimed == 1};
+}
+} // namespace
+
+std::string_view to_string(Code c) noexcept {
+    switch (c) {
+    case Code::invalid_input: return "INVALID_APPROVAL_INPUT";
+    case Code::policy_denied: return "POLICY_DENIED";
+    case Code::approval_not_required: return "APPROVAL_NOT_REQUIRED";
+    case Code::unauthorized_approver: return "UNAUTHORIZED_APPROVER";
+    case Code::self_approval: return "SELF_APPROVAL";
+    case Code::not_found: return "APPROVAL_NOT_FOUND";
+    case Code::invalid_transition: return "INVALID_APPROVAL_TRANSITION";
+    case Code::expired: return "APPROVAL_EXPIRED";
+    case Code::binding_mismatch: return "ACTION_BINDING_MISMATCH";
+    case Code::request_conflict: return "REQUEST_ID_CONFLICT";
+    case Code::replay: return "REQUEST_REPLAY";
+    case Code::clock_rollback: return "CLOCK_ROLLBACK";
+    case Code::exhausted: return "APPROVAL_CAPACITY_EXHAUSTED";
+    case Code::crypto_failure: return "APPROVAL_CRYPTO_FAILURE";
+    }
+    return "UNKNOWN";
+}
+Error::Error(Code code) : std::runtime_error(std::string(to_string(code))), code_(code) {}
+
+std::string Service::request(const Action& action, std::string_view request_id,
+                             const policy::PolicySnapshot& snapshot, std::int64_t ttl_ms) {
+    if (!identifier(request_id, max_request_id) || ttl_ms <= 0 || ttl_ms > max_ttl_ms) invalid();
+    const auto hash = digest(action);
+    require_policy(action, snapshot);
+    auto tx = store_.begin();
+    auto& db = *tx.scope_->impl;
+    const auto now = advance_clock(db, clock_);
+    if (now > std::numeric_limits<std::int64_t>::max() - ttl_ms) invalid();
+    {
+        auto s = db.statement("SELECT digest,claimed FROM approval_requests WHERE issuer=?1 AND subject=?2 AND request_id=?3");
+        s.text(1, action.principal.issuer); s.text(2, action.principal.subject); s.text(3, request_id);
+        if (s.row()) {
+            const auto previous = s.blob_value(0, 32);
+            if (previous.size() != 32) throw storage::Error(storage::ErrorCode::storage_failure);
+            throw Error(previous == hash ? Code::replay : Code::request_conflict);
+        }
+    }
+    if (db.scalar("SELECT count(*) FROM approval_requests") >= static_cast<std::int64_t>(max_bindings))
+        throw Error(Code::exhausted);
+    const auto id = new_id();
+    {
+        auto s = db.statement("INSERT INTO approval_requests(issuer,subject,request_id,digest,claimed) VALUES(?1,?2,?3,?4,0)");
+        s.text(1, action.principal.issuer); s.text(2, action.principal.subject);
+        s.text(3, request_id); s.blob(4, hash); s.done();
+    }
+    {
+        auto s = db.statement("INSERT INTO approvals(id,issuer,subject,request_id,digest,state,expires,approver_issuer,approver_subject) "
+                              "VALUES(?1,?2,?3,?4,?5,1,?6,'','')");
+        s.text(1, id); s.text(2, action.principal.issuer); s.text(3, action.principal.subject);
+        s.text(4, request_id); s.blob(5, hash); s.integer(6, now + ttl_ms); s.done();
+    }
+    tx.commit();
+    return id;
+}
+void Service::decide(std::string_view approval_id, bool approve, std::string_view proof) {
+    if (proof.empty() || proof.size() > 4096) throw Error(Code::unauthorized_approver);
+    if (!valid_correlation(approval_id)) invalid();
+    const auto approver = authority_.authorize(proof, approval_id, approve);
+    if (!approver || !principal_part(approver->issuer) || !principal_part(approver->subject))
+        throw Error(Code::unauthorized_approver);
+    auto tx = store_.begin();
+    auto& db = *tx.scope_->impl;
+    const auto record = read_record(db, approval_id);
+    if (*approver == record.principal) throw Error(Code::self_approval);
+    if (record.state != State::pending) throw Error(Code::invalid_transition);
+    const auto now = advance_clock(db, clock_);
+    if (now >= record.expires) {
+        set_state(db, approval_id, State::expired);
+        tx.commit();
+        throw Error(Code::expired);
+    }
+    set_state(db, approval_id, approve ? State::approved : State::rejected, *approver);
+    tx.commit();
+}
+void Service::consume(std::string_view approval_id, std::string_view request_id,
+                      const Action& action, const policy::PolicySnapshot& snapshot) {
+    if (!identifier(request_id, max_request_id)) invalid();
+    const auto hash = digest(action);
+    auto tx = store_.begin();
+    auto& db = *tx.scope_->impl;
+    const auto record = read_record(db, approval_id);
+    if (record.principal != action.principal || record.request_id != request_id || record.hash != hash)
+        throw Error(Code::binding_mismatch);
+    const auto [bound_hash, claimed] = read_binding(db, action.principal, request_id);
+    if (bound_hash != hash) throw Error(Code::request_conflict);
+    if (claimed || record.state == State::consumed) throw Error(Code::replay);
+    if (record.state == State::expired) throw Error(Code::expired);
+    if (record.state != State::approved) throw Error(Code::invalid_transition);
+    require_policy(action, snapshot);
+    const auto now = advance_clock(db, clock_);
+    if (now >= record.expires) {
+        set_state(db, approval_id, State::expired);
+        tx.commit();
+        throw Error(Code::expired);
+    }
+    {
+        auto s = db.statement("UPDATE approval_requests SET claimed=1 WHERE issuer=?1 AND subject=?2 AND request_id=?3 AND claimed=0");
+        s.text(1, action.principal.issuer); s.text(2, action.principal.subject); s.text(3, request_id); s.done();
+        if (sqlite3_changes(db.db) != 1) throw Error(Code::replay);
+    }
+    set_state(db, approval_id, State::consumed);
+    tx.append_audit({std::string(approval_id), storage::AuditKind::approval_claim, storage::AuditOutcome::claimed, now});
+    tx.commit();
+}
+} // namespace agentguard::approval

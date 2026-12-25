@@ -1,7 +1,8 @@
 # M3 staged plan
 
 M2 is approved. M3A supplies standalone durable state and audit primitives.
-M3B–M3D require separate implementation and review.
+M3B is implemented and awaiting independent review. M3C and M3D require
+separate implementation and review. See [durable approvals](m3-approvals.md).
 
 | Stage | Proposed transitions and transaction boundary | Acceptance |
 | --- | --- | --- |
@@ -12,7 +13,7 @@ M3B–M3D require separate implementation and review.
 
 The database transaction cannot atomically commit an external side effect.
 A crash after intent commit can leave dispatch or execution unknown.
-The future gateway must fail closed before dispatch if required storage
+M3B implements standalone approval claims. The future gateway must fail closed before dispatch if required storage
 fails. It must preserve the exact validated action and never retry an
 uncertain non-idempotent operation automatically. M3A implements no approval
 consumption, budget enforcement or gateway dispatch integration.

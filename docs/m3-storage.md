@@ -35,11 +35,13 @@ directory with a protected owner-only DACL.
 
 ## Schema and migration
 
-The application ID is `0x41474744` and `user_version` is 1.
+The application ID is `0x41474744`. M3A introduced `user_version` 1.
+M3B upgrades it to version 2 in a transaction. See
+[durable approvals](m3-approvals.md) for migration and new tables.
 An empty database with both values zero is initialized in one immediate
 transaction. Existing databases must match the application ID, version
 and exact expected schema. Unknown versions, foreign schemas and altered
-objects are rejected. There is no automatic migration from other versions.
+objects are rejected. Only the explicit version 1 to 2 migration is supported.
 Future migrations require an explicit reviewed transaction, backup and
 compatibility policy.
 
@@ -52,7 +54,7 @@ compatibility policy.
 Audit kind and outcome codes are fixed in the public header. Decision
 events accept allowed, denied or approval-required outcomes. Dispatch
 intent accepts pending. Execution result accepts succeeded,
-failed-no-effect or uncertain. These are validated combinations, with no
+failed-no-effect or uncertain. M3B adds approval-claim/claimed. These are validated combinations, with no
 cross-event state machine yet. Correlation IDs are exactly 32 lowercase
 hex characters and must be independently generated non-secret identifiers.
 The audit API has no free-text, credential, approval-secret or document

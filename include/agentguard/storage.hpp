@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+namespace agentguard::approval { class Service; }
 namespace agentguard::storage {
 
 inline constexpr std::size_t max_state_key = 64;
@@ -32,10 +33,10 @@ private:
 };
 
 // Numeric values are persisted and must never be reassigned.
-enum class AuditKind : int { decision = 1, dispatch_intent = 2, execution_result = 3 };
+enum class AuditKind : int { decision = 1, dispatch_intent = 2, execution_result = 3, approval_claim = 4 };
 enum class AuditOutcome : int {
     allowed = 1, denied = 2, approval_required = 3, pending = 4,
-    succeeded = 5, failed_no_effect = 6, uncertain = 7
+    succeeded = 5, failed_no_effect = 6, uncertain = 7, claimed = 8
 };
 [[nodiscard]] std::string_view to_string(AuditKind) noexcept;
 [[nodiscard]] std::string_view to_string(AuditOutcome) noexcept;
@@ -78,6 +79,7 @@ public:
         void commit();
     private:
         friend class Store;
+        friend class agentguard::approval::Service;
         struct Scope;
         explicit Transaction(std::shared_ptr<Impl> impl);
         std::unique_ptr<Scope> scope_;
@@ -98,6 +100,7 @@ public:
     [[nodiscard]] AuditPage read_audit_page(std::string_view correlation, std::size_t limit = max_audit_page,
                                             std::int64_t after_sequence = 0);
 private:
+    friend class agentguard::approval::Service;
     std::shared_ptr<Impl> impl_;
 };
 
