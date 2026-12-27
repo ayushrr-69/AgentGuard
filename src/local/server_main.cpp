@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <csignal>
 #include <fcntl.h>
 #include <iostream>
@@ -16,6 +17,19 @@
 
 namespace {
 using namespace agentguard;
+struct Clock final : approval::Clock {
+    std::int64_t now_ms() const override {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+};
+// No human approval or reconciliation endpoint is installed by this server.
+struct NoApprover final : approval::ApproverAuthority {
+    std::optional<policy::Principal> authorize(std::string_view, std::string_view, bool) const override { return {}; }
+};
+struct NoSettlement final : budget::SettlementAuthority {
+    bool authorize(std::string_view, std::string_view, budget::Outcome, bool) const override { return false; }
+};
 using local::detail::Fd;
 using Json = nlohmann::json;
 std::string config_file(const char* path) {
@@ -87,7 +101,7 @@ int main(int argc, char** argv) {
         Fd shutdown(::signalfd(-1, &signals, SFD_CLOEXEC | SFD_NONBLOCK));
         if (!shutdown) throw std::runtime_error("signal setup failed");
         const auto config = parse_config(config_file(argv[1]));
-        fields(config, {"socket_path", "storage_path", "documents", "principals", "policy"});
+        fields(config, {"socket_path", "storage_path", "documents", "principals", "policy", "database_path", "budget"});
         std::vector<gateway::DocumentRegistration> documents;
         const auto& docs = config.at("documents");
         if (!docs.is_array() || docs.size() > 4096) throw std::runtime_error("invalid configuration");
@@ -115,10 +129,32 @@ int main(int argc, char** argv) {
             !std::holds_alternative<policy::PolicySnapshot>(snapshot) ||
             !std::holds_alternative<std::shared_ptr<gateway::FilesystemExecutor>>(storage))
             throw std::runtime_error("invalid configuration");
-        local::Server server(config.at("socket_path").get<std::string>(),
+        const auto& limits = config.at("budget");
+        fields(limits, {"principals", "documents", "permitted_documents"});
+        budget::Configuration budget_config;
+        for (const auto* name : {"principals", "documents", "permitted_documents"})
+            if (!limits.at(name).is_array() || limits.at(name).size() > budget::max_accounts)
+                throw std::runtime_error("invalid configuration");
+        for (const auto& item : limits.at("principals")) {
+            fields(item, {"issuer", "subject", "limit"});
+            budget_config.principals.push_back({{item.at("issuer").get<std::string>(),
+                item.at("subject").get<std::string>()}, item.at("limit").get<std::int64_t>()});
+        }
+        for (const auto& item : limits.at("documents")) {
+            fields(item, {"id", "limit"});
+            budget_config.documents.push_back({item.at("id").get<std::string>(), item.at("limit").get<std::int64_t>()});
+        }
+        budget_config.permitted_documents = limits.at("permitted_documents").get<std::vector<std::string>>();
+        Clock clock;
+        NoApprover approver;
+        NoSettlement settlement;
+        storage::Store store(config.at("database_path").get<std::string>());
+        approval::Service approvals(store, clock, approver);
+        budget::Service budgets(store, clock, settlement, std::move(budget_config));
+        auto durable_gateway = std::make_shared<durable::Gateway>(store, budgets, approvals,
             std::get<std::shared_ptr<const gateway::BearerAuthenticator>>(auth),
-            std::get<policy::PolicySnapshot>(snapshot), std::get<std::shared_ptr<gateway::FilesystemExecutor>>(storage),
-            std::move(bindings));
+            std::get<policy::PolicySnapshot>(snapshot), std::get<std::shared_ptr<gateway::FilesystemExecutor>>(storage));
+        local::Server server(config.at("socket_path").get<std::string>(), durable_gateway, std::move(bindings));
         std::cout << "AgentGuard local server ready" << std::endl;
         server.run(shutdown.get());
     } catch (...) {

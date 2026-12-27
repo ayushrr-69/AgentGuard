@@ -150,9 +150,9 @@ TEST(LocalServer, BindsPeerIdentityToAuthenticatedPrincipal) {
     const auto uid = ::geteuid();
     ASSERT_NE(uid, 0U) << "Local server tests require a non-root user";
     {
-        Server server(path, authenticator(), gateway_policy(), executor,
+        Server server(Server::LegacyTestOnly{}, path, authenticator(), gateway_policy(), executor,
                       {{uid, {"local", "agent"}}, {static_cast<uid_t>(uid + 1), {"local", "peer"}}});
-        EXPECT_THROW((Server(path, authenticator(), gateway_policy(), executor, {{uid, {"local", "agent"}}})), std::runtime_error);
+        EXPECT_THROW((Server(Server::LegacyTestOnly{}, path, authenticator(), gateway_policy(), executor, {{uid, {"local", "agent"}}})), std::runtime_error);
         {
             Running running(server);
             const auto ok = call(path, uid, token('a'), read("public"));
@@ -174,7 +174,7 @@ TEST(LocalServer, DoesNotRemoveReplacementEndpoint) {
     Directory directory;
     const auto path = directory.path + "/gateway.sock";
     {
-        Server server(path, authenticator(), gateway_policy(), std::make_shared<RecordingExecutor>(),
+        Server server(Server::LegacyTestOnly{}, path, authenticator(), gateway_policy(), std::make_shared<RecordingExecutor>(),
                       {{::geteuid(), {"local", "agent"}}});
         std::filesystem::rename(path, directory.path + "/old.sock");
         std::ofstream(path) << "unrelated";
@@ -183,7 +183,7 @@ TEST(LocalServer, DoesNotRemoveReplacementEndpoint) {
     std::string text;
     replacement >> text;
     EXPECT_EQ(text, "unrelated");
-    EXPECT_THROW((Server(path, authenticator(), gateway_policy(), std::make_shared<RecordingExecutor>(),
+    EXPECT_THROW((Server(Server::LegacyTestOnly{}, path, authenticator(), gateway_policy(), std::make_shared<RecordingExecutor>(),
                          {{::geteuid(), {"local", "agent"}}})), std::runtime_error);
 }
 
@@ -191,7 +191,7 @@ TEST(LocalServer, RejectsMalformedEnvelopesAndStopsWithIncompleteClients) {
     Directory directory;
     const auto path = directory.path + "/gateway.sock";
     const auto executor = std::make_shared<RecordingExecutor>();
-    Server server(path, authenticator(), gateway_policy(), executor, {{::geteuid(), {"local", "agent"}}});
+    Server server(Server::LegacyTestOnly{}, path, authenticator(), gateway_policy(), executor, {{::geteuid(), {"local", "agent"}}});
     Fd slow;
     {
         Running running(server);
@@ -226,7 +226,7 @@ TEST(LocalServer, RejectsUnboundPeerBeforeDispatch) {
     Directory directory;
     const auto path = directory.path + "/gateway.sock";
     const auto executor = std::make_shared<RecordingExecutor>();
-    Server server(path, authenticator(), gateway_policy(), executor,
+    Server server(Server::LegacyTestOnly{}, path, authenticator(), gateway_policy(), executor,
                   {{static_cast<uid_t>(::geteuid() + 1), {"local", "agent"}}});
     Running running(server);
     EXPECT_EQ(call(path, ::geteuid(), token('a'), read("public")).error, Error::unauthorized_peer);
@@ -237,7 +237,7 @@ TEST(LocalServer, ConcurrentCallsKeepResponsesAssociated) {
     Directory directory;
     const auto path = directory.path + "/gateway.sock";
     const auto executor = std::make_shared<RecordingExecutor>();
-    Server server(path, authenticator(), gateway_policy(), executor, {{::geteuid(), {"local", "agent"}}});
+    Server server(Server::LegacyTestOnly{}, path, authenticator(), gateway_policy(), executor, {{::geteuid(), {"local", "agent"}}});
     {
         Running running(server);
         std::atomic<unsigned> failures{0};

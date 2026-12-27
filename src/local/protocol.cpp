@@ -17,7 +17,12 @@ constexpr gateway::Outcome outcomes[]{
     gateway::Outcome::tool_unsupported, gateway::Outcome::policy_denied,
     gateway::Outcome::approval_required, gateway::Outcome::execution_succeeded,
     gateway::Outcome::execution_failed_no_effect, gateway::Outcome::execution_uncertain,
-    gateway::Outcome::internal_failure};
+    gateway::Outcome::internal_failure, gateway::Outcome::budget_rejected, gateway::Outcome::replay_rejected};
+bool reference_format(std::string_view s) {
+    return s.size() == 32 && std::all_of(s.begin(), s.end(), [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
+}
 bool credential_format(std::string_view s) {
     return s.size() == gateway::credential_bytes && std::all_of(s.begin(), s.end(), [](char c) {
         return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -64,6 +69,43 @@ bool decode_request(std::string_view bytes, Request& request) {
         !credential_format(bytes.substr(1, gateway::credential_bytes))) return false;
     request = {std::string(bytes.substr(1, gateway::credential_bytes)),
                std::string(bytes.substr(1 + gateway::credential_bytes))};
+    return true;
+}
+std::string encode_protected_request(std::string_view credential, std::string_view json) {
+    auto bytes = encode_request(credential, json);
+    bytes[0] = 2;
+    return bytes;
+}
+bool decode_protected_request(std::string_view bytes, Request& request) {
+    if (bytes.empty() || bytes[0] != 2) return false;
+    std::string legacy(bytes);
+    legacy[0] = 1;
+    return decode_request(legacy, request);
+}
+std::string encode_protected_response(const Response& response) {
+    if (!response.approval_reference.empty() &&
+        (response.error != Error::none || response.outcome != gateway::Outcome::approval_required ||
+         !reference_format(response.approval_reference))) throw std::invalid_argument("invalid response");
+    auto bytes = encode_response(response);
+    bytes[0] = 2;
+    bytes.insert(3, response.approval_reference);
+    bytes.insert(3, 1, static_cast<char>(response.approval_reference.size()));
+    return bytes;
+}
+bool decode_protected_response(std::string_view bytes, Response& response) {
+    if (bytes.size() < 4 || bytes.size() > max_response_frame || bytes[0] != 2) return false;
+    const auto length = static_cast<unsigned char>(bytes[3]);
+    if ((length != 0 && length != 32) || bytes.size() < 4U + length) return false;
+    const auto ref = bytes.substr(4, length);
+    if (length && !reference_format(ref)) return false;
+    std::string legacy(bytes.substr(0, 3));
+    legacy[0] = 1;
+    legacy.append(bytes.substr(4 + length));
+    Response result;
+    if (!decode_response(legacy, result) || (length && (result.error != Error::none ||
+        result.outcome != gateway::Outcome::approval_required))) return false;
+    result.approval_reference = ref;
+    response = std::move(result);
     return true;
 }
 std::string encode_response(const Response& response) {

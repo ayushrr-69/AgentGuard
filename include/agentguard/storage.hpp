@@ -11,6 +11,7 @@
 
 namespace agentguard::approval { class Service; }
 namespace agentguard::budget { class Service; }
+namespace agentguard::durable { class Journal; }
 namespace agentguard::storage {
 
 inline constexpr std::size_t max_state_key = 64;
@@ -84,6 +85,7 @@ public:
         friend class Store;
         friend class agentguard::approval::Service;
         friend class agentguard::budget::Service;
+        friend class agentguard::durable::Journal;
         struct Scope;
         explicit Transaction(std::shared_ptr<Impl> impl);
         std::unique_ptr<Scope> scope_;
@@ -97,6 +99,7 @@ public:
     Store(Store&&) = delete;
     Store& operator=(Store&&) = delete;
     [[nodiscard]] Transaction begin();
+    [[nodiscard]] std::string path() const;
     [[nodiscard]] std::optional<std::string> get_state(std::string_view key);
     [[nodiscard]] std::vector<AuditRecord> read_audit(std::string_view correlation,
                                                      std::size_t limit = max_audit_page);
@@ -106,6 +109,7 @@ public:
 private:
     friend class agentguard::approval::Service;
     friend class agentguard::budget::Service;
+    friend class agentguard::durable::Journal;
     std::shared_ptr<Impl> impl_;
 };
 

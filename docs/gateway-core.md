@@ -1,5 +1,9 @@
 # M2A gateway core contract
 
+This page describes the legacy in-process compatibility API. The operational
+Linux server uses the [M3D durable gateway](m3-durable-gateway.md) and does
+not fall back to this API.
+
 The gateway is an in-process logical enforcement pipeline. A trusted host constructs it with an authenticator, immutable policy snapshot and restricted executor. Only `Gateway::handle` accepts external requests. The host must protect these dependencies and control who can construct or call them. C++ access control does not isolate hostile code in the same process.
 
 ## Trust and flow

@@ -1,6 +1,7 @@
 #include "agentguard/storage.hpp"
 #include "agentguard/approval.hpp"
 #include "agentguard/budget.hpp"
+#include "durable_internal.hpp"
 
 #include <sqlite3.h>
 #include <openssl/evp.h>
@@ -20,7 +21,7 @@
 namespace agentguard::storage {
 namespace {
 constexpr int application_id = 0x41474744;
-constexpr int schema_version = 4;
+constexpr int schema_version = 5;
 constexpr auto lock_timeout = std::chrono::milliseconds(250);
 constexpr char state_sql[] =
     "CREATE TABLE state_records (key TEXT PRIMARY KEY NOT NULL CHECK(length(key) BETWEEN 1 AND 64),"
@@ -79,6 +80,13 @@ constexpr char principal_index_sql[] =
     "CREATE INDEX reservation_principal ON reservations(issuer,subject,id)";
 constexpr char document_index_sql[] =
     "CREATE INDEX reservation_document ON reservations(document,id)";
+constexpr char intents_sql[] =
+    "CREATE TABLE dispatch_intents (id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=32),"
+    "reservation TEXT NOT NULL UNIQUE,issuer TEXT NOT NULL,subject TEXT NOT NULL,request_id TEXT NOT NULL,"
+    "digest BLOB NOT NULL CHECK(length(digest)=32),state INTEGER NOT NULL CHECK(state BETWEEN 1 AND 4),"
+    "created_ms INTEGER NOT NULL CHECK(created_ms>0),seal BLOB NOT NULL CHECK(length(seal)=32),"
+    "UNIQUE(issuer,subject,request_id)) STRICT";
+constexpr char intent_index_sql[] = "CREATE INDEX unresolved_intents ON dispatch_intents(state,id)";
 
 [[noreturn]] void fail(int rc) {
     const int primary = rc & 0xff;
@@ -129,7 +137,7 @@ public:
     Statement(const Statement&) = delete;
     Statement& operator=(const Statement&) = delete;
     void text(int i, std::string_view value) {
-        check(sqlite3_bind_text(stmt_, i, value.data(), static_cast<int>(value.size()), SQLITE_TRANSIENT));
+        check(sqlite3_bind_text(stmt_, i, value.empty() ? "" : value.data(), static_cast<int>(value.size()), SQLITE_TRANSIENT));
     }
     void blob(int i, std::string_view value) {
         const char* data = value.empty() ? "" : value.data();
@@ -228,6 +236,7 @@ std::string_view to_string(AuditOutcome o) noexcept {
 
 struct Store::Impl {
     sqlite3* db = nullptr;
+    std::string path;
     int budget = 100;
     std::mutex mutex;
     bool healthy = true;
@@ -266,7 +275,7 @@ struct Store::Impl {
         constexpr std::array<std::pair<const char*, const char*>, 3> expected{{
             {"state_records", state_sql}, {"audit_events", audit_sql}, {"audit_correlation", index_sql}}};
         if (scalar("SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") !=
-            (version == 1 ? 3 : version == 2 ? 6 : version == 3 ? 9 : 11))
+            (version == 1 ? 3 : version == 2 ? 6 : version == 3 ? 9 : version == 4 ? 11 : 13))
             throw Error(ErrorCode::unsupported_schema);
         for (const auto& [name, sql] : expected) {
             auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
@@ -302,6 +311,16 @@ struct Store::Impl {
             constexpr std::array<std::pair<const char*, const char*>, 2> indexes{{
                 {"reservation_principal", principal_index_sql}, {"reservation_document", document_index_sql}}};
             for (const auto& [name, sql] : indexes) {
+                auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
+                s.text(1, name);
+                if (!s.row() || s.text_value(0, 4096) != sql) throw Error(ErrorCode::unsupported_schema);
+                s.done();
+            }
+        }
+        if (version >= 5) {
+            constexpr std::array<std::pair<const char*, const char*>, 2> objects{{
+                {"dispatch_intents", intents_sql}, {"unresolved_intents", intent_index_sql}}};
+            for (const auto& [name, sql] : objects) {
                 auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
                 s.text(1, name);
                 if (!s.row() || s.text_value(0, 4096) != sql) throw Error(ErrorCode::unsupported_schema);
@@ -397,6 +416,13 @@ struct Store::Impl {
                 verify_schema(3);
                 create_reservation_indexes();
                 exec("PRAGMA user_version=4");
+                version = 4;
+            }
+            if (version == 4) {
+                verify_schema(4);
+                exec(intents_sql);
+                exec(intent_index_sql);
+                exec("PRAGMA user_version=5");
             }
             verify_schema(schema_version);
             exec("COMMIT");
@@ -416,6 +442,7 @@ struct Store::Impl {
 Store::Store(const std::string& path) : impl_(std::make_shared<Impl>()) {
     if (path.empty() || path.size() > 1024 || path.find('\0') != std::string::npos ||
         !std::filesystem::path(path).is_absolute()) throw Error(ErrorCode::invalid_input);
+    impl_->path = path;
     if (!sqlite3_threadsafe()) throw Error(ErrorCode::storage_failure);
     const int rc = sqlite3_open_v2(path.c_str(), &impl_->db,
         SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW, nullptr);
@@ -444,6 +471,7 @@ Store::Store(const std::string& path) : impl_(std::make_shared<Impl>()) {
     impl_->initialize();
 }
 Store::~Store() = default;
+std::string Store::path() const { return impl_->path; }
 
 struct Store::Transaction::Scope {
     std::shared_ptr<Impl> impl;
@@ -794,6 +822,28 @@ std::string Service::request(const Action& action, std::string_view request_id,
     tx.commit();
     return id;
 }
+std::string Service::request_or_get(const Action& action, std::string_view request_id,
+                                    const policy::PolicySnapshot& snapshot, std::int64_t ttl_ms) {
+    try { return request(action, request_id, snapshot, ttl_ms); }
+    catch (const Error& e) { if (e.code() != Code::replay) throw; }
+    const auto hash = digest(action);
+    require_policy(action, snapshot);
+    auto tx = store_.begin();
+    auto& db = *tx.scope_->impl;
+    auto s = db.statement("SELECT id FROM approvals WHERE issuer=?1 AND subject=?2 AND request_id=?3");
+    s.text(1, action.principal.issuer); s.text(2, action.principal.subject); s.text(3, request_id);
+    if (!s.row()) throw Error(Code::replay);
+    const auto id = s.text_value(0, 32); s.done();
+    const auto record = read_record(db, id);
+    validate_binding(db, record);
+    if (record.hash != hash) throw Error(Code::request_conflict);
+    if (record.state == State::expired) throw Error(Code::expired);
+    if (record.state != State::pending && record.state != State::approved) throw Error(Code::replay);
+    std::int64_t now = 0;
+    if (expire_if_due(db, id, record, clock_, now)) { tx.commit(); throw Error(Code::expired); }
+    tx.commit();
+    return id;
+}
 void Service::decide(std::string_view approval_id, bool approve, std::string_view proof) {
     if (proof.empty() || proof.size() > 4096) throw Error(Code::unauthorized_approver);
     if (!valid_correlation(approval_id)) invalid();
@@ -1032,6 +1082,67 @@ template<class Db> void validate_reservation_audit(Db& db, std::string_view id, 
     }
     corrupt();
 }
+std::string intent_seal(std::string_view id, std::string_view reservation, const policy::Principal& p,
+                        std::string_view request, std::string_view hash, std::int64_t created) {
+    std::string data;
+    for (auto field : {std::string_view("agentguard-intent-v1"), id, reservation,
+                       std::string_view(p.issuer), std::string_view(p.subject), request, hash})
+        approval::field(data, field);
+    approval::field(data, std::to_string(created));
+    return hash_bytes(data);
+}
+struct Intent {
+    durable::Status status;
+    std::string hash;
+    std::int64_t created;
+};
+template<class Db> Intent read_intent(Db& db, std::string_view id) {
+    if (!storage::valid_correlation(id)) reject(Code::binding_mismatch);
+    auto s = db.statement("SELECT reservation,issuer,subject,request_id,digest,state,created_ms,seal FROM dispatch_intents WHERE id=?1");
+    s.text(1, id);
+    if (!s.row()) reject(Code::binding_mismatch);
+    auto reservation = s.text_value(0, 32);
+    policy::Principal p{s.text_value(1, 128), s.text_value(2, 128)};
+    auto request = s.text_value(3, approval::max_request_id), hash = s.blob_value(4, 32);
+    const auto state = s.number(5), created = s.number(6);
+    auto seal = s.blob_value(7, 32); s.done();
+    if (!storage::valid_correlation(reservation) || !approval::principal_part(p.issuer) ||
+        !approval::principal_part(p.subject) || !approval::identifier(request, approval::max_request_id) ||
+        hash.size() != 32 || state < 1 || state > 4 || created <= 0 ||
+        seal != intent_seal(id, reservation, p, request, hash, created)) corrupt();
+    {
+        auto r = db.statement("SELECT issuer,subject,request_id,digest,state,created_ms,document,binding_hash FROM reservations WHERE id=?1");
+        r.text(1, reservation);
+        if (!r.row() || r.text_value(0, 128) != p.issuer || r.text_value(1, 128) != p.subject ||
+            r.text_value(2, approval::max_request_id) != request || r.blob_value(3, 32) != hash ||
+            r.number(4) != state || r.number(5) != created) corrupt();
+        const auto doc = r.text_value(6, 128), reservation_seal = r.blob_value(7, 32);
+        if (!approval::document_id(doc) || reservation_seal != reservation_hash(reservation, p, request, hash, doc, created)) corrupt();
+        r.done();
+    }
+    const auto link = binding(db, p, request);
+    if (!link || !link->second || link->first != hash) corrupt();
+    validate_reservation_audit(db, reservation, state);
+    {
+        auto a = db.statement("SELECT kind,outcome,timestamp_ms FROM audit_events WHERE correlation=?1 ORDER BY sequence LIMIT 5");
+        a.text(1, id);
+        std::vector<std::pair<std::int64_t, std::int64_t>> events;
+        while (a.row()) {
+            if (a.number(2) <= 0) corrupt();
+            events.emplace_back(a.number(0), a.number(1));
+        }
+        if (events.size() < 2 || events[0].first != 1 || (events[0].second != 1 && events[0].second != 3) ||
+            events[1] != std::pair<std::int64_t, std::int64_t>{2, 4}) corrupt();
+        const auto result = std::pair<std::int64_t, std::int64_t>{3, state == 2 ? 5 : state == 3 ? 6 : 7};
+        const bool valid = state == 1 ? events.size() == 2 :
+            state == 4 ? events.size() == 3 && events[2] == result :
+            (events.size() == 3 && events[2] == result) ||
+            (events.size() == 4 && events[2] == std::pair<std::int64_t, std::int64_t>{3, 7} && events[3] == result);
+        if (!valid) corrupt();
+    }
+    return {{std::string(id), std::move(reservation), std::move(request), std::move(p),
+             static_cast<durable::State>(state)}, std::move(hash), created};
+}
 } // namespace
 
 std::string_view to_string(Code c) noexcept {
@@ -1082,6 +1193,11 @@ Service::Service(storage::Store& store, const approval::Clock& clock, const Sett
 }
 Reservation Service::reserve(const approval::Action& action, std::string_view request_id,
                              const policy::PolicySnapshot& snapshot, std::string_view approval_id) {
+    return reserve_impl(action, request_id, snapshot, approval_id, false, {});
+}
+Reservation Service::reserve_impl(const approval::Action& action, std::string_view request_id,
+    const policy::PolicySnapshot& snapshot, std::string_view approval_id, bool dispatch,
+    const std::function<void()>& before_commit) {
     if (!approval::identifier(request_id, approval::max_request_id)) reject(Code::data_rejected);
     if (action.tool_id != "document.read" && action.tool_id != "document.write") reject(Code::data_rejected);
     std::string hash;
@@ -1154,8 +1270,20 @@ Reservation Service::reserve(const approval::Action& action, std::string_view re
         s.blob(8, reservation_hash(id, action.principal, request_id, hash, doc, now)); s.done();
     }
     tx.append_audit({id, storage::AuditKind::budget_reservation, storage::AuditOutcome::reserved, now});
+    std::string intent;
+    if (dispatch) {
+        intent = approval::new_id();
+        auto s = db.statement("INSERT INTO dispatch_intents VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8)");
+        s.text(1, intent); s.text(2, id); s.text(3, action.principal.issuer); s.text(4, action.principal.subject);
+        s.text(5, request_id); s.blob(6, hash); s.integer(7, now);
+        s.blob(8, intent_seal(intent, id, action.principal, request_id, hash, now)); s.done();
+        tx.append_audit({intent, storage::AuditKind::decision,
+                         needs_approval ? storage::AuditOutcome::approval_required : storage::AuditOutcome::allowed, now});
+        tx.append_audit({intent, storage::AuditKind::dispatch_intent, storage::AuditOutcome::pending, now});
+    }
+    if (before_commit) before_commit();
     tx.commit();
-    return {id};
+    return {id, intent};
 }
 void Service::settle(std::string_view id, Outcome outcome, std::string_view proof) {
     finish(id, outcome, proof, false);
@@ -1163,10 +1291,11 @@ void Service::settle(std::string_view id, Outcome outcome, std::string_view proo
 void Service::reconcile(std::string_view id, Outcome outcome, std::string_view proof) {
     finish(id, outcome, proof, true);
 }
-void Service::finish(std::string_view id, Outcome outcome, std::string_view proof, bool reconciliation) {
+void Service::finish(std::string_view id, Outcome outcome, std::string_view proof, bool reconciliation,
+                     std::string_view intent, bool execution) {
     const auto event = audit_outcome(outcome);
-    if (!storage::valid_correlation(id) || proof.empty() || proof.size() > 4096 ||
-        !authority_.authorize(proof, id, outcome, reconciliation)) reject(Code::unauthorized_settlement);
+    if (!storage::valid_correlation(id) || (!execution && (proof.empty() || proof.size() > 4096 ||
+        !authority_.authorize(proof, id, outcome, reconciliation)))) reject(Code::unauthorized_settlement);
     if (reconciliation && outcome == Outcome::uncertain) reject(Code::invalid_transition);
     auto tx = store_.begin();
     auto& db = *tx.scope_->impl;
@@ -1189,12 +1318,23 @@ void Service::finish(std::string_view id, Outcome outcome, std::string_view proo
     const auto link = binding(db, principal, request);
     if (!link || link->first != hash || !link->second) corrupt();
     validate_reservation_audit(db, id, state);
+    {
+        auto s = db.statement("SELECT id FROM dispatch_intents WHERE reservation=?1");
+        s.text(1, id);
+        if (s.row()) {
+            const auto linked = s.text_value(0, 32); s.done();
+            if (intent != linked) reject(Code::invalid_transition);
+            const auto row = read_intent(db, linked);
+            if (row.status.reservation != id || static_cast<int>(row.status.state) != state) corrupt();
+        } else if (!intent.empty()) corrupt();
+    }
     const auto pl = principal_limit(config_, principal);
     const auto dl = document_limit(config_, doc);
     auto p = checked_account(db, config_, 1, principal.issuer, principal.subject, "", pl);
     auto d = checked_account(db, config_, 2, "", "", doc, dl);
     if (state == static_cast<int>(outcome)) return;
-    if ((!reconciliation && state != 1) || (reconciliation && state != 4)) reject(Code::invalid_transition);
+    if ((!reconciliation && state != 1) || (reconciliation && state != 4 && !(state == 1 && !intent.empty())))
+        reject(Code::invalid_transition);
     if (p.reserved < 1 || d.reserved < 1) corrupt();
     const auto now = approval::advance_clock(db, clock_);
     if (now < created) corrupt();
@@ -1209,6 +1349,13 @@ void Service::finish(std::string_view id, Outcome outcome, std::string_view proo
         s.integer(1, static_cast<int>(outcome)); s.text(2, id); s.done();
     }
     tx.append_audit({std::string(id), storage::AuditKind::budget_settlement, event, now});
+    if (!intent.empty()) {
+        auto s = db.statement("UPDATE dispatch_intents SET state=?1 WHERE id=?2");
+        s.integer(1, static_cast<int>(outcome)); s.text(2, intent); s.done();
+        const auto result = outcome == Outcome::success ? storage::AuditOutcome::succeeded :
+                            outcome == Outcome::no_effect ? storage::AuditOutcome::failed_no_effect : storage::AuditOutcome::uncertain;
+        tx.append_audit({std::string(intent), storage::AuditKind::execution_result, result, now});
+    }
     tx.commit();
 }
 Balance Service::principal_balance(const policy::Principal& principal) {
@@ -1222,3 +1369,49 @@ Balance Service::document_balance(std::string_view doc) {
     return checked_account(*tx.scope_->impl, config_, 2, "", "", doc, limit);
 }
 } // namespace agentguard::budget
+
+namespace agentguard::durable {
+budget::Reservation Journal::prepare(const approval::Action& action, std::string_view request,
+    const policy::PolicySnapshot& snapshot, std::string_view approval, const std::function<void()>& checkpoint) {
+    return budget_.reserve_impl(action, request, snapshot, approval, true, checkpoint);
+}
+void Journal::complete(const budget::Reservation& ticket, budget::Outcome outcome) {
+    budget_.finish(ticket.id, outcome, {}, false, ticket.intent, true);
+}
+void Journal::reconcile(std::string_view intent, budget::Outcome outcome, std::string_view proof) {
+    std::string reservation;
+    {
+        auto tx = budget_.store_.begin();
+        reservation = budget::read_intent(*tx.scope_->impl, intent).status.reservation;
+    }
+    budget_.finish(reservation, outcome, proof, true, intent);
+}
+std::optional<Status> Journal::status(const policy::Principal& principal, std::string_view request) {
+    if (!approval::principal_part(principal.issuer) || !approval::principal_part(principal.subject) ||
+        !approval::identifier(request, approval::max_request_id)) return {};
+    auto tx = budget_.store_.begin();
+    auto& db = *tx.scope_->impl;
+    auto s = db.statement("SELECT id FROM dispatch_intents WHERE issuer=?1 AND subject=?2 AND request_id=?3");
+    s.text(1, principal.issuer); s.text(2, principal.subject); s.text(3, request);
+    if (!s.row()) return {};
+    const auto id = s.text_value(0, 32); s.done();
+    return budget::read_intent(db, id).status;
+}
+std::vector<Status> Journal::unresolved(std::string_view after, std::size_t limit) {
+    if ((!after.empty() && !storage::valid_correlation(after)) || limit == 0 || limit > 128)
+        throw storage::Error(storage::ErrorCode::invalid_input);
+    auto tx = budget_.store_.begin();
+    auto& db = *tx.scope_->impl;
+    std::vector<std::string> ids;
+    for (int state : {1, 4}) {
+        auto s = db.statement("SELECT id FROM dispatch_intents INDEXED BY unresolved_intents WHERE state=?1 AND id>?2 ORDER BY id LIMIT ?3");
+        s.integer(1, state); s.text(2, after); s.integer(3, static_cast<std::int64_t>(limit));
+        while (s.row()) ids.push_back(s.text_value(0, 32));
+    }
+    std::sort(ids.begin(), ids.end());
+    if (ids.size() > limit) ids.resize(limit);
+    std::vector<Status> result;
+    for (const auto& id : ids) result.push_back(budget::read_intent(db, id).status);
+    return result;
+}
+} // namespace agentguard::durable

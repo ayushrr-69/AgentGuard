@@ -38,13 +38,14 @@ directory with a protected owner-only DACL.
 The application ID is `0x41474744`. M3A introduced `user_version` 1.
 M3B upgrades it to version 2 in a transaction. M3C adds budget accounts
 and reservations in version 3 and ledger indexes in version 4.
+M3D adds linked dispatch intents and an unresolved-intent index in version 5.
 See [durable budgets](m3-budgets.md) and
 [durable approvals](m3-approvals.md) for migration and new tables.
 An empty database with both values zero is initialized in one immediate
 transaction. Existing databases must match the application ID, version
 and exact expected schema. Unknown versions, foreign schemas and altered
-objects are rejected. Explicit migrations from version 1 to 2, 2 to 3 and
-3 to 4 are supported. Audit migration validates source-version records
+objects are rejected. Explicit migrations from version 1 to 2, 2 to 3,
+3 to 4 and 4 to 5 are supported. Audit migration validates source-version records
 before copying each bounded batch.
 Future migrations require an explicit reviewed transaction, backup and
 compatibility policy.
@@ -54,6 +55,7 @@ compatibility policy.
 | `state_records` | ASCII key, up to 64 bytes, and opaque BLOB up to 1024 bytes |
 | `audit_events` | Sequence, non-secret correlation ID, numeric event kind, outcome and positive Unix millisecond timestamp |
 | `audit_correlation` | Index on correlation and sequence |
+| `dispatch_intents` | M3D bounded metadata linking the request, action digest and reservation to an execution state |
 
 Audit kind and outcome codes are fixed in the public header. Decision
 events accept allowed, denied or approval-required outcomes. Dispatch

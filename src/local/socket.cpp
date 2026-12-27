@@ -110,8 +110,9 @@ private:
 struct Server::Impl {
     Endpoint endpoint;
     const std::shared_ptr<const gateway::Authenticator> auth;
-    const policy::PolicySnapshot snapshot;
+    const std::optional<policy::PolicySnapshot> snapshot;
     const std::shared_ptr<gateway::DocumentExecutor> executor;
+    const std::shared_ptr<durable::Gateway> durable_gateway;
     const std::vector<PeerBinding> bindings;
     std::atomic_bool stopping{false};
     struct Job { Fd fd; Deadline deadline; };
@@ -135,6 +136,19 @@ struct Server::Impl {
         }
         endpoint.setup(path);
     }
+    Impl(const std::string& path, std::shared_ptr<durable::Gateway> gateway, std::vector<PeerBinding> b)
+        : durable_gateway(std::move(gateway)), bindings(std::move(b)) {
+        if (!durable_gateway || bindings.empty() || bindings.size() > gateway::max_credentials)
+            throw std::invalid_argument("invalid server configuration");
+        for (std::size_t i = 0; i < bindings.size(); ++i) {
+            if (!bindings[i].uid || bindings[i].principal.issuer.empty() || bindings[i].principal.subject.empty())
+                throw std::invalid_argument("invalid peer binding");
+            for (std::size_t j = 0; j < i; ++j)
+                if (bindings[i].principal == bindings[j].principal)
+                    throw std::invalid_argument("ambiguous peer binding");
+        }
+        endpoint.setup(path);
+    }
     void serve(Job job) noexcept {
         try {
             ucred peer{};
@@ -146,19 +160,36 @@ struct Server::Impl {
             if (error != Error::none) response.error = error;
             else if (std::none_of(bindings.begin(), bindings.end(), [&](const auto& b) { return b.uid == peer.uid; }))
                 response.error = Error::unauthorized_peer;
-            else if (static_cast<unsigned char>(bytes[0]) != 1) response.error = Error::unsupported_version;
+            else if (static_cast<unsigned char>(bytes[0]) != (durable_gateway ? 2 : 1)) response.error = Error::unsupported_version;
+            else if (durable_gateway) {
+                Request request;
+                if (!decode_protected_request(bytes, request)) response.error = Error::invalid_frame;
+                else {
+                    const auto principal = durable_gateway->authenticate(request.credential);
+                    const bool bound = principal && std::any_of(bindings.begin(), bindings.end(), [&](const auto& b) {
+                        return b.uid == peer.uid && b.principal == *principal;
+                    });
+                    if (!bound) response.outcome = gateway::Outcome::authentication_rejected;
+                    else {
+                        auto result = durable_gateway->handle(request.credential, request.json);
+                        response.outcome = result.outcome;
+                        response.content = std::move(result.content);
+                        response.approval_reference = std::move(result.approval_reference);
+                    }
+                }
+            }
             else {
                 Request request;
                 if (!decode_request(bytes, request)) response.error = Error::invalid_frame;
                 else {
                     auto peer_auth = std::make_shared<PeerAuthenticator>(auth, peer.uid, bindings);
-                    const gateway::Gateway gateway(peer_auth, snapshot, executor);
+                    const gateway::Gateway gateway(peer_auth, *snapshot, executor);
                     auto result = gateway.handle(request.credential, request.json);
                     response.outcome = result.outcome;
                     if (result.outcome == gateway::Outcome::execution_succeeded) response.content = std::move(result.content);
                 }
             }
-            const auto encoded = encode_response(response);
+            const auto encoded = durable_gateway ? encode_protected_response(response) : encode_response(response);
             (void)write_frame(job.fd.get(), encoded, max_response_frame,
                               std::chrono::steady_clock::now() + response_timeout, &stopping);
         } catch (...) {
@@ -210,16 +241,21 @@ struct Server::Impl {
     ~Impl() { stop(); }
 };
 
-Server::Server(std::string path, std::shared_ptr<const gateway::Authenticator> auth, policy::PolicySnapshot snapshot,
+#ifdef AGENTGUARD_LEGACY_TESTS
+Server::Server(LegacyTestOnly, std::string path, std::shared_ptr<const gateway::Authenticator> auth, policy::PolicySnapshot snapshot,
                std::shared_ptr<gateway::DocumentExecutor> executor, std::vector<PeerBinding> bindings)
     : impl_(std::make_unique<Impl>(path, std::move(auth), std::move(snapshot), std::move(executor), std::move(bindings))) {}
+#endif
+Server::Server(std::string path, std::shared_ptr<durable::Gateway> gateway, std::vector<PeerBinding> bindings)
+    : impl_(std::make_unique<Impl>(path, std::move(gateway), std::move(bindings))) {}
 Server::~Server() = default;
 void Server::run(int shutdown_fd) { impl_->run(shutdown_fd); }
 
-Response call(std::string_view path, uid_t expected_server_uid, std::string_view credential, std::string_view json) {
+static Response call_impl(std::string_view path, uid_t expected_server_uid, std::string_view credential,
+                          std::string_view json, bool protected_request) {
     if (!valid_path(path)) return {Error::invalid_frame, {}, {}};
     std::string request;
-    try { request = encode_request(credential, json); }
+    try { request = protected_request ? encode_protected_request(credential, json) : encode_request(credential, json); }
     catch (const std::invalid_argument&) { return {Error::invalid_frame, {}, {}}; }
     Fd fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
     if (!fd) return {Error::unavailable, {}, {}};
@@ -252,7 +288,14 @@ Response call(std::string_view path, uid_t expected_server_uid, std::string_view
     if (read_frame(fd.get(), max_response_frame, std::chrono::steady_clock::now() + response_timeout,
                    nullptr, response) != Error::none) return {Error::outcome_unknown, {}, {}};
     Response decoded;
-    if (!decode_response(response, decoded)) return {Error::outcome_unknown, {}, {}};
+    if (!(protected_request ? decode_protected_response(response, decoded) : decode_response(response, decoded)))
+        return {Error::outcome_unknown, {}, {}};
     return decoded;
+}
+Response call(std::string_view path, uid_t uid, std::string_view credential, std::string_view json) {
+    return call_impl(path, uid, credential, json, false);
+}
+Response call_protected(std::string_view path, uid_t uid, std::string_view credential, std::string_view json) {
+    return call_impl(path, uid, credential, json, true);
 }
 }  // namespace agentguard::local

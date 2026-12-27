@@ -9,8 +9,10 @@ Linux filesystem executor, and M2C the local transport with verified cross-UID
 isolation on disposable hosted runners. This boundary is not a general-purpose
 sandbox. M3A provides a standalone SQLite storage and audit foundation.
 M3B provides approved standalone durable approvals and replay protection.
-M3C adds standalone durable budgets and data controls and awaits review.
-Gateway enforcement of durable audit and approvals remains future work.
+M3C is approved. M3D integrates durable authorization, approvals, budgets,
+dispatch intent and settlement into the Linux protected gateway. M3D awaits
+independent review. Integrated cross-UID verification remains pending.
+See the [durable gateway guide](docs/m3-durable-gateway.md).
 See [M2 verification](docs/verification.md#m2c-closure) and [M3 plan](docs/m3-plan.md).
 
 ## Architecture
@@ -68,6 +70,9 @@ To observe the three decisions through the actual evaluator, run `ctest --test-d
 To demonstrate gateway dispatch with the recording test double, run `ctest --test-dir build/debug -C Debug -R GatewayDispatch --output-on-failure --verbose`. See the [gateway contract](docs/gateway-core.md) for the API and its limits.
 
 On Linux, run `filesystem_demo` from the build directory to exercise synthetic files. See the [filesystem guide](docs/filesystem-executor.md) for WSL commands and storage assumptions.
+
+Run `durable_demo` on Linux for the integrated synthetic workflow, including
+approval, replay, budget exhaustion and offline reconciliation.
 
 The [storage guide](docs/m3-storage.md) includes a synthetic persistence
 demonstration using a private temporary directory.

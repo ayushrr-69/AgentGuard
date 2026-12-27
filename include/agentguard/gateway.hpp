@@ -91,7 +91,7 @@ public:
 enum class Outcome {
     authentication_rejected, request_invalid, tool_unsupported, policy_denied,
     approval_required, execution_succeeded, execution_failed_no_effect,
-    execution_uncertain, internal_failure
+    execution_uncertain, internal_failure, budget_rejected, replay_rejected
 };
 struct GatewayResult {
     Outcome outcome;

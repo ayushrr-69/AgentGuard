@@ -44,6 +44,8 @@ const char* outcome_name(gateway::Outcome outcome) {
     case O::execution_failed_no_effect: return "execution_failed_no_effect";
     case O::execution_uncertain: return "execution_uncertain";
     case O::internal_failure: return "internal_failure";
+    case O::budget_rejected: return "budget_rejected";
+    case O::replay_rejected: return "replay_rejected";
     }
     return "internal_failure";
 }
@@ -64,8 +66,9 @@ const char* error_name(local::Error error) {
 }
 int main(int argc, char** argv) {
     try {
-        const bool fixture = argc == 7 && std::string_view(argv[6]) == "--root-fixture";
-        if (::geteuid() == 0 || (argc != 6 && !fixture)) throw std::runtime_error("invalid invocation");
+        const bool fixture = argc > 7 && std::string_view(argv[argc - 1]) == "--root-fixture";
+        const int count = argc - (fixture ? 1 : 0);
+        if (::geteuid() == 0 || (count != 7 && count != 8)) throw std::runtime_error("invalid invocation");
         uid_t uid{};
         const std::string_view number(argv[3]);
         const auto parsed = std::from_chars(number.data(), number.data() + number.size(), uid);
@@ -86,15 +89,18 @@ int main(int argc, char** argv) {
             if (!std::cin.eof()) throw std::runtime_error("invalid input");
             args["content"] = content;
         }
-        const auto request = nlohmann::json{{"tool", action == "read" ? "document.read" : "document.write"},
-                                             {"arguments", args}}.dump();
+        nlohmann::json envelope{{"tool", action == "read" ? "document.read" : "document.write"},
+                                {"arguments", args}, {"request_id", argv[6]}};
+        if (count == 8) envelope["approval_id"] = argv[7];
+        const auto request = envelope.dump();
         const auto credential = credential_file(argv[2], fixture);
-        const auto response = local::call(argv[1], uid, credential, request);
+        const auto response = local::call_protected(argv[1], uid, credential, request);
         if (response.error != local::Error::none) {
             std::cerr << "transport: " << error_name(response.error) << '\n';
             return 2;
         }
         std::cout << outcome_name(response.outcome) << '\n';
+        if (!response.approval_reference.empty()) std::cout << "approval_id " << response.approval_reference << '\n';
         if (response.outcome == gateway::Outcome::execution_succeeded && action == "read") std::cout << response.content << '\n';
         return response.outcome == gateway::Outcome::execution_succeeded ? 0 : 3;
     } catch (...) {

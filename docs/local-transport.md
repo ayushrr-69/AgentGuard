@@ -1,5 +1,29 @@
 # M2C local transport and hosted isolation
 
+## M3D operational transport
+
+The operational server accepts version 2 only. The legacy version 1 path
+is retained for compatibility tests. A version 2 response contains version,
+error, outcome and reference-length bytes, followed by zero or 32 lowercase
+hex reference bytes and up to 65,536 content bytes. Requests retain the
+bounded credential frame and carry the M3D JSON envelope described in
+[durable gateway](m3-durable-gateway.md).
+
+Server configuration now requires an absolute `database_path` in a private
+trusted directory and a `budget` object with `principals` (issuer, subject,
+limit), `documents` (id, limit) and `permitted_documents` (IDs) arrays.
+The server refuses missing configuration. It has no reviewer or settlement
+endpoint. The historical M2C provisioning fixture supplies the earlier
+configuration and cannot verify this server unchanged. Updating the
+privileged provisioning procedure requires separate static review and
+owner authorization before hosted cross-UID verification.
+
+The client accepts socket path, credential file, expected server UID, read
+or write, document ID, request ID and an optional approval ID. Write content
+is read from stdin. Reuse the same request ID only to inspect replay behavior
+or submit the exact approved action. A transport error after sending leaves
+the outcome unknown.
+
 M2C is approved following [hosted verification](verification.md#m2c-closure).
 Provision synthetic accounts only on disposable hosted runners. Do not
 provision accounts on the owner's personal WSL installation.

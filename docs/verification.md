@@ -1,5 +1,30 @@
 # Verification strategy
 
+## M3D acceptance traceability
+
+| Requirement | Evidence |
+| --- | --- |
+| Strict input and protected transport | `DurableValidation.*`, `DurableTransport.*` |
+| Approval, policy and data controls | `DurableApproval.*`, `DurableFlow.*` |
+| Atomic authorization and outcome | `DurableAtomicity.*`, `DurableSettlement.*` |
+| Crash boundaries and exclusive recovery | `DurableRecovery.*` |
+| Concurrent claims and distinct payloads | `DurableConcurrency.*` |
+| Migration and malformed records | `DurableStorage.*` and `Storage.*` |
+
+The crash test signals only its own child at synchronized checkpoints and
+checks SIGKILL, file contents, durable state, replay and budget holds.
+Historical M2C cross-UID evidence applies to the earlier server only.
+Integrated cross-UID verification remains pending separate privileged review.
+
+Local non-root Ubuntu 22.04 WSL verification used the existing native
+`/home/ayush/agentguard-build/{debug,asan,tsan}` directories. All three
+configure and build commands exited 0. Each CTest run passed 164/164 with
+exit 0, including all 141 baseline tests. The incompatible sanitizer
+configuration was rejected. The synthetic `durable_demo` exited 0.
+The ASan/UBSan run used halt-on-error, and TSan used halt-on-error with
+process-local `setarch -R`. See the [gateway guide](m3-durable-gateway.md)
+for the execution boundary. Hosted results are recorded in the review report.
+
 ## Deterministic security tests
 
 Test policy evaluation independently of any model. Cover unmatched requests, explicit denial precedence, overlapping grants, malformed inputs, unknown tools and repeatability. Exercise authenticated identity spoofing, resource restrictions and direct service access from the agent environment.

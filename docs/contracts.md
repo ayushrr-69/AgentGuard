@@ -1,10 +1,15 @@
 # Contracts
 
-The implemented M2A in-process request contract uses `tool` and `arguments`
+The legacy M2A in-process request contract uses `tool` and `arguments`
 with the credential passed separately. See [gateway core](gateway-core.md)
 for exact schemas and limits and [local transport](local-transport.md) for
 the implemented M2C framing. The following JSON examples illustrate a
 future application-level contract.
+
+The operational M3D wire contract adds a principal-scoped `request_id` and
+optional `approval_id` to `tool` and `arguments`. See the
+[durable gateway contract](m3-durable-gateway.md). The email example below
+is illustrative and has no executor.
 
 M2B implements the typed executor interface for registered Linux files. The
 host supplies the immutable ID mapping and private storage directory. See the

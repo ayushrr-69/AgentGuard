@@ -67,8 +67,11 @@ class Service {
 public:
     Service(storage::Store& store, const Clock& clock, const ApproverAuthority& authority)
         : store_(store), clock_(clock), authority_(authority) {}
+    [[nodiscard]] bool uses(const storage::Store& store) const noexcept { return &store_ == &store; }
     [[nodiscard]] std::string request(const Action&, std::string_view request_id,
                                       const policy::PolicySnapshot&, std::int64_t ttl_ms);
+    [[nodiscard]] std::string request_or_get(const Action&, std::string_view request_id,
+                                             const policy::PolicySnapshot&, std::int64_t ttl_ms);
     void decide(std::string_view approval_id, bool approve, std::string_view proof);
     void consume(std::string_view approval_id, std::string_view request_id,
                  const Action&, const policy::PolicySnapshot&);

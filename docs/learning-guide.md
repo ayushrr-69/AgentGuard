@@ -1,5 +1,20 @@
 # AgentGuard learning guide
 
+## M3D in practice
+
+On Linux, run `durable_demo` from the CMake build directory. It creates a
+private temporary directory with synthetic documents and a SQLite ledger,
+then removes it. The demo uses a synthetic reviewer and settlement authority.
+It does not install a human authentication system.
+
+The gateway first authenticates and validates the request. SQLite commits
+the replay claim, budget hold and dispatch intent together. The executor
+then operates on the file. A second transaction records the outcome and
+settles the hold. If the process stops between those steps, the file may
+already have changed. An offline trusted operator must inspect evidence
+before reconciliation. The gateway never retries the operation automatically.
+See [the durable gateway guide](m3-durable-gateway.md).
+
 ## Build tools
 
 A C++ compiler translates source files into machine code. A linker combines compiled objects and libraries into an executable. The AgentGuard foundation library contains two functions that report build metadata. It makes no security decisions.
@@ -25,7 +40,7 @@ and agent requests are untrusted. The gateway authenticates callers,
 validates requests and consults the deterministic C++ policy engine. The
 restricted executor performs authorized file operations. M2C verifies
 selected UID and file permissions on disposable hosted runners. Human
-approval consumption and gateway audit enforcement remain future work.
+approval consumption and gateway audit enforcement are integrated in M3D.
 
 The agent must lack protected credentials and alternate routes to services. Containers can help separate components, but configuration and host security determine the actual boundary. See the [architecture](architecture.md) and [threat model](threat-model.md) for assumptions. The standalone evaluator implements policy decisions only.
 

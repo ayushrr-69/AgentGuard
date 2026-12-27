@@ -759,7 +759,7 @@ TEST(Approval, MigratesV1WithoutLosingStateOrAudit) {
     Store reopened(temp.path());
     EXPECT_EQ(reopened.read_audit(correlation).size(), 1U);
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 4);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 5);
 }
 TEST(Approval, FailedMigrationLeavesOriginalDatabaseIntact) {
     Temporary temp;
@@ -782,7 +782,7 @@ TEST(Approval, MigratesLargeV1WithExactSequencesAndReopens) {
     { Store migrated(temp.path()); EXPECT_EQ(migrated.get_state("baseline"), std::optional<std::string>("abc")); }
     { Store reopened(temp.path()); EXPECT_EQ(reopened.get_state("baseline"), std::optional<std::string>("abc")); }
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 4);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 5);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 20000);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events WHERE sequence!=timestamp_ms*3 OR "
                               "timestamp_ms NOT BETWEEN 1 AND 20000 OR kind!=1 OR outcome!=1 OR "
@@ -1228,7 +1228,7 @@ TEST(Budget, SettlementAuthorityMustBindIdOutcomeAndReconciliation) {
     EXPECT_EQ(service.document_balance("doc1").reserved, 1);
 }
 void downgrade_synthetic_v2(Raw& raw) {
-    raw.exec("BEGIN; DROP TABLE reservations; DROP TABLE budget_accounts; DROP TABLE budget_config;"
+    raw.exec("BEGIN; DROP TABLE dispatch_intents; DROP TABLE reservations; DROP TABLE budget_accounts; DROP TABLE budget_config;"
              "DROP INDEX audit_correlation; ALTER TABLE audit_events RENAME TO old_audit;"
              "CREATE TABLE audit_events (sequence INTEGER PRIMARY KEY,correlation TEXT NOT NULL "
              "CHECK(length(correlation)=32 AND correlation NOT GLOB '*[^0-9a-f]*'),"
@@ -1408,7 +1408,7 @@ TEST(Budget, FullValidLedgerMigratesIndexesAndValidatesAtCapacity) {
             "SELECT id,5,9,1000 FROM reservations WHERE request_id LIKE 'seed%';"
             "UPDATE budget_accounts SET reserved=10000 WHERE scope=1 AND subject='agent';"
             "UPDATE budget_accounts SET reserved=10000 WHERE scope=2 AND document='doc1';"
-            "DROP INDEX reservation_principal; DROP INDEX reservation_document; PRAGMA user_version=3; COMMIT");
+            "DROP TABLE dispatch_intents; DROP INDEX reservation_principal; DROP INDEX reservation_document; PRAGMA user_version=3; COMMIT");
     }
     Store migrated(f.temp.path());
     bu::Service again(migrated, f.clock, authority, config);

@@ -26,16 +26,18 @@ The gateway owns authentication, request validation, policy invocation and
 dispatch. The policy engine is a deterministic library with no network
 access or ambient identity. The executor exposes fixed operations. Protected
 services enforce their own permissions where applicable. The diagram also
-shows planned approval and audit boundaries. Approval consumption and durable
-gateway audit enforcement remain future integration work.
+shows the approval and audit boundaries. The Linux protected gateway implements
+the durable transaction described below.
 
 M3A adds a standalone [SQLite storage library](m3-storage.md) for bounded
 state and typed audit events. Its transactions can group state changes and
-audit inserts. The gateway does not call the store. The [M3 plan](m3-plan.md)
-describes the later approval, budget and dispatch boundaries.
+audit inserts. The [M3 plan](m3-plan.md) describes the approval, budget
+and dispatch boundaries.
 M3B adds standalone approval claims. M3C adds an integrated standalone
 authorization and budget reservation transaction. See [budgets](m3-budgets.md).
-The gateway does not yet use this transaction for dispatch.
+M3D uses these primitives in the [durable gateway](m3-durable-gateway.md).
+It commits authorization and intent before dispatch, then records outcome and
+settlement together. Offline recovery requires exclusive ownership.
 
 The agent and all model output are untrusted. Identity comes from verified credentials at the gateway. The agent cannot access executor credentials, protected service endpoints, the Docker socket or protected host paths. Deployment must enforce these restrictions with separate identities, network access controls and filesystem permissions. A shared network or container alone is insufficient.
 
@@ -68,6 +70,9 @@ sequenceDiagram
     G-->>A: Result or denial
 ```
 
-Denials and failed validation never reach the executor. Audit persistence and failure handling must be specified and tested before protected execution is enabled. For consequential actions, fail closed if required audit recording is unavailable. Dispatch must preserve the validated arguments and use resource restrictions at the service boundary to address time-of-check/time-of-use races.
+Denials and failed validation never reach the executor. The protected server
+requires a confirmed authorization transaction before dispatch. External
+filesystem effects cannot be committed atomically with SQLite. Dispatch
+preserves the validated arguments and uses the restricted executor.
 
 See [policy semantics](policy-semantics.md), [contracts](contracts.md) and the [threat model](threat-model.md).

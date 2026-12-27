@@ -2,7 +2,8 @@
 
 This standalone subsystem combines policy, replay, approval, budget and audit
 checks in one SQLite write transaction. It performs no tool execution. The
-gateway continues to use its existing path until M3D integrates the service.
+M3D integrates these primitives into the protected gateway transaction.
+The standalone API remains available to trusted host code.
 
 ## Design checkpoint
 

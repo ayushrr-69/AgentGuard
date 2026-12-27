@@ -50,9 +50,9 @@ The standalone store trusts the database directory, its owner and the host
 filesystem. The audit API accepts typed codes and non-secret correlation IDs
 only. A database administrator can alter or delete records. The store is
 not a tamper-evident ledger and does not encrypt data. Required audit failures
-poison the active transaction. The gateway does not yet enforce audit writes.
-Future integration must fail closed before dispatch and reconcile uncertain
-outcomes. Protect database and journal permissions and monitor disk capacity.
+poison the active transaction. The M3D protected gateway fails closed before
+dispatch and requires trusted reconciliation for uncertain outcomes. Protect
+database and journal permissions and monitor disk capacity.
 
 ## M3C budget boundary
 
@@ -61,5 +61,14 @@ principals, immutable policy versions and an outcome authority. An attacker
 cannot supply costs through the request API. Uncertain outcomes retain their
 charge until trusted reconciliation. The private database and its backups
 remain trusted. Exact document allowlists and payload limits do not detect
-semantic exfiltration or prompt injection. Gateway mediation and external
-effect recovery remain M3D work.
+semantic exfiltration or prompt injection. M3D adds gateway mediation and
+offline external-effect reconciliation.
+
+## M3D durable execution boundary
+
+The protected server requires a confirmed durable claim and intent before
+calling the restricted executor. A crash can leave the filesystem effect
+unknown. Offline reconciliation requires trusted evidence and exclusive
+ownership. The database, lock, policy, host code and filesystem directories
+must remain trusted. Cross-UID verification of the changed server is pending.
+UID separation does not provide general operating-system confinement.

@@ -9,8 +9,8 @@ Each milestone depends on review and approval of the preceding milestone. Accept
 | M2 — approved | M2A authenticated gateway core, M2B restricted filesystem executor, M2C local transport and UID separation | Hosted cross-UID access, authorization, capability and cleanup checks passed. See [closure evidence](verification.md#m2c-closure). |
 | M3A | Durable transactional storage and audit foundation | Versioned schema, bounded operations, atomic writes, failure handling and persistence tests. |
 | M3B — approved | Human approval state, expiry, exact action binding and replay protection | Concurrent consumption and replay tests, stale policy rejection and exact binding. |
-| M3C — awaiting review | Execution budgets and data controls | Atomic budget claims and data restriction tests. |
-| M3D | Integration, failure handling and crash recovery | Pre-dispatch audit and claim integration, uncertain outcomes and recovery tests. |
+| M3C — approved | Execution budgets and data controls | Atomic budget claims and data restriction tests. |
+| M3D — awaiting review | Integration, failure handling and crash recovery | Pre-dispatch audit and claim integration, uncertain outcomes and recovery tests. Integrated cross-UID verification remains pending. |
 | M4 | Ollama orchestration and real local model requests | Capture real requests and decisions; model output cannot bypass gateway enforcement. |
 | M5 | MCP adapter for external clients | Compatible client requests pass through the same authentication and policy checks. |
 | M6 | React dashboard, policy editing, approvals and synthetic testing lab | Authorized users can operate the interface; unauthorized changes and approvals are rejected. |

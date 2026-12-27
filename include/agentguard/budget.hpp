@@ -7,6 +7,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <functional>
+
+namespace agentguard::durable { class Journal; }
 
 namespace agentguard::budget {
 inline constexpr std::int64_t max_limit = 1000000000;
@@ -23,7 +26,7 @@ struct Configuration {
 };
 enum class Outcome { success = 2, no_effect = 3, uncertain = 4 };
 struct Balance { std::int64_t limit, spent, reserved; };
-struct Reservation { std::string id; };
+struct Reservation { std::string id; std::string intent; };
 enum class ErrorCode {
     invalid_configuration, configuration_mismatch, missing_budget, exhausted,
     data_rejected, policy_denied, binding_mismatch, replay, request_conflict,
@@ -48,6 +51,7 @@ public:
 class Service {
 public:
     Service(storage::Store&, const approval::Clock&, const SettlementAuthority&, Configuration);
+    [[nodiscard]] bool uses(const storage::Store& store) const noexcept { return &store_ == &store; }
     // Empty approval ID is required for ALLOW. An approved ID is required
     // for REQUIRE_APPROVAL. No tool is dispatched.
     [[nodiscard]] Reservation reserve(const approval::Action&, std::string_view request_id,
@@ -57,7 +61,11 @@ public:
     [[nodiscard]] Balance principal_balance(const policy::Principal&);
     [[nodiscard]] Balance document_balance(std::string_view);
 private:
-    void finish(std::string_view, Outcome, std::string_view, bool);
+    friend class agentguard::durable::Journal;
+    [[nodiscard]] Reservation reserve_impl(const approval::Action&, std::string_view,
+        const policy::PolicySnapshot&, std::string_view, bool, const std::function<void()>&);
+    void finish(std::string_view, Outcome, std::string_view, bool,
+                std::string_view intent = {}, bool execution = false);
     storage::Store& store_;
     const approval::Clock& clock_;
     const SettlementAuthority& authority_;
