@@ -33,6 +33,9 @@ M3A adds a standalone [SQLite storage library](m3-storage.md) for bounded
 state and typed audit events. Its transactions can group state changes and
 audit inserts. The gateway does not call the store. The [M3 plan](m3-plan.md)
 describes the later approval, budget and dispatch boundaries.
+M3B adds standalone approval claims. M3C adds an integrated standalone
+authorization and budget reservation transaction. See [budgets](m3-budgets.md).
+The gateway does not yet use this transaction for dispatch.
 
 The agent and all model output are untrusted. Identity comes from verified credentials at the gateway. The agent cannot access executor credentials, protected service endpoints, the Docker socket or protected host paths. Deployment must enforce these restrictions with separate identities, network access controls and filesystem permissions. A shared network or container alone is insufficient.
 

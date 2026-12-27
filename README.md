@@ -8,7 +8,8 @@ M2 is approved. M2A provides the authenticated gateway, M2B the restricted
 Linux filesystem executor, and M2C the local transport with verified cross-UID
 isolation on disposable hosted runners. This boundary is not a general-purpose
 sandbox. M3A provides a standalone SQLite storage and audit foundation.
-M3B provides standalone durable approvals and replay protection and awaits review.
+M3B provides approved standalone durable approvals and replay protection.
+M3C adds standalone durable budgets and data controls and awaits review.
 Gateway enforcement of durable audit and approvals remains future work.
 See [M2 verification](docs/verification.md#m2c-closure) and [M3 plan](docs/m3-plan.md).
 
@@ -34,6 +35,7 @@ An untrusted agent sends a structured request to the gateway. The gateway authen
 - [Local transport](docs/local-transport.md)
 - [Storage and audit foundation](docs/m3-storage.md)
 - [Durable approvals](docs/m3-approvals.md)
+- [Durable budgets and data controls](docs/m3-budgets.md)
 
 ## Planned stack
 
@@ -69,6 +71,8 @@ On Linux, run `filesystem_demo` from the build directory to exercise synthetic f
 
 The [storage guide](docs/m3-storage.md) includes a synthetic persistence
 demonstration using a private temporary directory.
+For the [budget demonstration](docs/m3-budgets.md#synthetic-demonstration),
+run `budget_demo` with a fresh private database path.
 
 For Linux sanitizer builds use separate directories.
 

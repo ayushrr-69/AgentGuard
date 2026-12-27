@@ -53,3 +53,13 @@ not a tamper-evident ledger and does not encrypt data. Required audit failures
 poison the active transaction. The gateway does not yet enforce audit writes.
 Future integration must fail closed before dispatch and reconcile uncertain
 outcomes. Protect database and journal permissions and monitor disk capacity.
+
+## M3C budget boundary
+
+The standalone budget service trusts host-provisioned limits, authenticated
+principals, immutable policy versions and an outcome authority. An attacker
+cannot supply costs through the request API. Uncertain outcomes retain their
+charge until trusted reconciliation. The private database and its backups
+remain trusted. Exact document allowlists and payload limits do not detect
+semantic exfiltration or prompt injection. Gateway mediation and external
+effect recovery remain M3D work.

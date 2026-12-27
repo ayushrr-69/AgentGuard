@@ -47,3 +47,8 @@ The reference is present only for an approval workflow and is never sufficient w
 ## Validation and binding
 
 Define an allowlisted schema and size limits per tool. Reject unknown fields, duplicate JSON keys, invalid encoding and unsupported versions. Define a single canonical representation for validated arguments, including string and number handling, before implementing approval binding. Reject ambiguous representations. Use established serialization and cryptographic libraries if hashing is needed. Store the immutable validated action server-side and dispatch that same action. Policy versions must identify immutable snapshots.
+
+The standalone [M3C budget contract](m3-budgets.md) accepts document actions,
+a principal-scoped request ID and a trusted policy snapshot. Its reservation
+reference is not an execution credential. Settlement requires an authorized
+outcome proof bound to the reservation and outcome.

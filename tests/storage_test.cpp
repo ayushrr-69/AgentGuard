@@ -1,5 +1,6 @@
 #include "agentguard/storage.hpp"
 #include "agentguard/approval.hpp"
+#include "agentguard/budget.hpp"
 #include "policy_test_helpers.hpp"
 
 #include <gtest/gtest.h>
@@ -757,7 +758,7 @@ TEST(Approval, MigratesV1WithoutLosingStateOrAudit) {
     Store reopened(temp.path());
     EXPECT_EQ(reopened.read_audit(correlation).size(), 1U);
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 2);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 3);
 }
 TEST(Approval, FailedMigrationLeavesOriginalDatabaseIntact) {
     Temporary temp;
@@ -780,7 +781,7 @@ TEST(Approval, MigratesLargeV1WithExactSequencesAndReopens) {
     { Store migrated(temp.path()); EXPECT_EQ(migrated.get_state("baseline"), std::optional<std::string>("abc")); }
     { Store reopened(temp.path()); EXPECT_EQ(reopened.get_state("baseline"), std::optional<std::string>("abc")); }
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 2);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 3);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 20000);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events WHERE sequence!=timestamp_ms*3 OR "
                               "timestamp_ms NOT BETWEEN 1 AND 20000 OR kind!=1 OR outcome!=1 OR "
@@ -888,5 +889,401 @@ TEST(Approval, SyntheticEmailSchemaBindsRecipientBodyAndIdentity) {
     approval_error(ap::ErrorCode::policy_denied, [&] { (void)f.service.request(changed, "mail2", policy, 100); });
     f.service.consume(id, "mail1", action, policy);
     EXPECT_EQ(f.store.read_audit(id).size(), 1U);
+}
+
+namespace bu = agentguard::budget;
+struct Settlement final : bu::SettlementAuthority {
+    bool authorize(std::string_view proof, std::string_view, bu::Outcome, bool) const override {
+        return proof == "synthetic-outcome-proof";
+    }
+};
+bu::Configuration budget_config(std::int64_t principal = 3, std::int64_t document = 2) {
+    return {{{{"local", "agent"}, principal}, {{"local", "other"}, 3}},
+            {{"doc1", document}, {"doc2", 2}}, {"doc1", "doc2"}};
+}
+pol::PolicySnapshot budget_policy(std::string effect = "allow") {
+    using namespace policy_test;
+    return snapshot({rule("a", effect, "doc1", "local", "agent", "document.write", "write"),
+                     rule("b", effect, "doc1", "local", "other", "document.write", "write"),
+                     rule("c", effect, "doc2", "local", "agent", "document.write", "write"),
+                     rule("d", effect, "doc1", "local", "agent", "document.read", "read")});
+}
+template<class F> void budget_error(bu::ErrorCode code, F&& f) {
+    try { f(); FAIL() << "expected budget error"; }
+    catch (const bu::Error& e) { EXPECT_EQ(e.code(), code); }
+}
+struct BudgetFixture {
+    ApprovalFixture f;
+    Settlement authority;
+    bu::Service service{f.store, f.clock, authority, budget_config()};
+    pol::PolicySnapshot policy = budget_policy();
+    bu::Reservation reserve(std::string_view request) { return service.reserve(f.action, request, policy); }
+};
+TEST(Budget, AccountsForPrincipalAndDocumentTogether) {
+    BudgetFixture f;
+    const auto first = f.reserve("one");
+    f.service.settle(first.id, bu::Outcome::success, "synthetic-outcome-proof");
+    const auto second = f.reserve("two");
+    EXPECT_EQ(f.service.principal_balance({"local", "agent"}).spent, 1);
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 1);
+    budget_error(bu::ErrorCode::exhausted, [&] { (void)f.reserve("three"); });
+    auto other = write_action("agent", "doc2");
+    const auto third = f.service.reserve(other, "three", f.policy);
+    budget_error(bu::ErrorCode::exhausted, [&] { (void)f.service.reserve(other, "four", f.policy); });
+    f.service.settle(second.id, bu::Outcome::no_effect, "synthetic-outcome-proof");
+    f.service.settle(third.id, bu::Outcome::uncertain, "synthetic-outcome-proof");
+    EXPECT_EQ(f.service.principal_balance({"local", "agent"}).reserved, 1);
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 0);
+}
+TEST(Budget, PrincipalLimitAndIndependentPrincipals) {
+    ApprovalFixture f;
+    Settlement authority;
+    bu::Service service(f.store, f.clock, authority, budget_config(1, 2));
+    const auto policy = budget_policy();
+    (void)service.reserve(f.action, "one", policy);
+    auto doc2 = write_action("agent", "doc2");
+    budget_error(bu::ErrorCode::exhausted, [&] { (void)service.reserve(doc2, "two", policy); });
+    auto other = write_action("other");
+    (void)service.reserve(other, "one", policy);
+    EXPECT_EQ(service.principal_balance({"local", "other"}).reserved, 1);
+    EXPECT_EQ(service.document_balance("doc1").reserved, 2);
+}
+TEST(Budget, TrustedConfigurationIsBoundAndValidated) {
+    BudgetFixture f;
+    auto changed = budget_config(4, 2);
+    budget_error(bu::ErrorCode::configuration_mismatch, [&] { bu::Service s(f.f.store, f.f.clock, f.authority, changed); });
+    for (const auto limit : {std::int64_t{0}, std::int64_t{-1}, bu::max_limit + 1}) {
+        auto invalid = budget_config(limit, 2);
+        budget_error(bu::ErrorCode::invalid_configuration, [&] { bu::Service s(f.f.store, f.f.clock, f.authority, invalid); });
+    }
+    auto duplicate = budget_config(); duplicate.documents.push_back(duplicate.documents.front());
+    budget_error(bu::ErrorCode::invalid_configuration, [&] { bu::Service s(f.f.store, f.f.clock, f.authority, duplicate); });
+    auto reordered = budget_config(); std::reverse(reordered.principals.begin(), reordered.principals.end());
+    bu::Service same(f.f.store, f.f.clock, f.authority, reordered);
+    EXPECT_EQ(same.document_balance("doc1").limit, 2);
+}
+TEST(Budget, MissingAccountAndMaximumIntegerLimit) {
+    ApprovalFixture f;
+    Settlement authority;
+    auto config = budget_config(bu::max_limit, bu::max_limit);
+    config.documents.pop_back();
+    bu::Service service(f.store, f.clock, authority, config);
+    const auto policy = budget_policy();
+    (void)service.reserve(f.action, "one", policy);
+    EXPECT_EQ(service.document_balance("doc1").limit, bu::max_limit);
+    auto action = write_action("agent", "doc2");
+    budget_error(bu::ErrorCode::missing_budget, [&] { (void)service.reserve(action, "two", policy); });
+}
+TEST(Budget, DirectReplayConflictAndReopen) {
+    BudgetFixture f;
+    const auto id = f.reserve("one").id;
+    budget_error(bu::ErrorCode::replay, [&] { (void)f.reserve("one"); });
+    auto changed = f.f.action; changed.arguments[1].second = "different";
+    budget_error(bu::ErrorCode::request_conflict, [&] { (void)f.service.reserve(changed, "one", f.policy); });
+    Store reopened(f.f.temp.path());
+    bu::Service service(reopened, f.f.clock, f.authority, budget_config());
+    budget_error(bu::ErrorCode::replay, [&] { (void)service.reserve(f.f.action, "one", f.policy); });
+    service.settle(id, bu::Outcome::success, "synthetic-outcome-proof");
+    EXPECT_EQ(service.document_balance("doc1").spent, 1);
+}
+TEST(Budget, ApprovalIsConsumedOnlyWithBudgetAndAudit) {
+    BudgetFixture f;
+    const auto id = f.f.approved();
+    const auto first = f.reserve("direct");
+    (void)f.reserve("second");
+    budget_error(bu::ErrorCode::exhausted, [&] { (void)f.service.reserve(f.f.action, "req1", f.f.policy, id); });
+    EXPECT_TRUE(f.f.store.read_audit(id).empty());
+    f.service.settle(first.id, bu::Outcome::no_effect, "synthetic-outcome-proof");
+    const auto reserved = f.service.reserve(f.f.action, "req1", f.f.policy, id);
+    EXPECT_EQ(f.f.store.read_audit(id).size(), 1U);
+    EXPECT_EQ(f.f.store.read_audit(reserved.id).size(), 1U);
+    budget_error(bu::ErrorCode::replay, [&] { (void)f.service.reserve(f.f.action, "req1", f.f.policy, id); });
+}
+TEST(Budget, DenyBindingAndExpirationFailClosed) {
+    BudgetFixture f;
+    const auto id = f.f.approved();
+    budget_error(bu::ErrorCode::policy_denied, [&] { (void)f.service.reserve(f.f.action, "req1", budget_policy("deny"), id); });
+    auto changed = f.f.action; changed.arguments[1].second = "changed";
+    budget_error(bu::ErrorCode::binding_mismatch, [&] { (void)f.service.reserve(changed, "req1", f.f.policy, id); });
+    f.f.clock.time = 1100;
+    approval_error(ap::ErrorCode::expired, [&] { (void)f.service.reserve(f.f.action, "req1", f.f.policy, id); });
+    f.f.clock.time = 1000;
+    approval_error(ap::ErrorCode::expired, [&] { (void)f.service.reserve(f.f.action, "req1", f.f.policy, id); });
+    approval_error(ap::ErrorCode::clock_rollback, [&] { (void)f.reserve("new"); });
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 0);
+}
+TEST(Budget, DeniedMatchingApprovalStillPersistsExpiration) {
+    BudgetFixture f;
+    const auto id = f.f.approved();
+    f.f.clock.time = 1100;
+    budget_error(bu::ErrorCode::policy_denied, [&] { (void)f.service.reserve(f.f.action, "req1", budget_policy("deny"), id); });
+    f.f.clock.time = 1000;
+    approval_error(ap::ErrorCode::expired, [&] { f.f.service.consume(id, "req1", f.f.action, f.f.policy); });
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 0);
+}
+TEST(Budget, ExistingM3BReplayCannotBeBypassed) {
+    BudgetFixture f;
+    const auto id = f.f.approved();
+    budget_error(bu::ErrorCode::replay, [&] { (void)f.reserve("req1"); });
+    f.f.service.consume(id, "req1", f.f.action, f.f.policy);
+    budget_error(bu::ErrorCode::replay, [&] { (void)f.reserve("req1"); });
+    (void)f.reserve("direct");
+    approval_error(ap::ErrorCode::replay, [&] { (void)f.f.service.request(f.f.action, "direct", f.f.policy, 100); });
+}
+TEST(Budget, SettlementIsAuthorizedIdempotentAndTerminal) {
+    BudgetFixture f;
+    const auto id = f.reserve("one").id;
+    budget_error(bu::ErrorCode::unauthorized_settlement, [&] { f.service.settle(id, bu::Outcome::success, "untrusted"); });
+    f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof");
+    f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof");
+    budget_error(bu::ErrorCode::invalid_transition, [&] { f.service.settle(id, bu::Outcome::no_effect, "synthetic-outcome-proof"); });
+    EXPECT_EQ(f.service.document_balance("doc1").spent, 1);
+    EXPECT_EQ(f.f.store.read_audit(id).size(), 2U);
+}
+TEST(Budget, UncertainRetainsUntilTrustedReconciliation) {
+    BudgetFixture f;
+    const auto id = f.reserve("one").id;
+    f.service.settle(id, bu::Outcome::uncertain, "synthetic-outcome-proof");
+    f.service.settle(id, bu::Outcome::uncertain, "synthetic-outcome-proof");
+    f.f.clock.time = 999999;
+    Store reopened(f.f.temp.path());
+    bu::Service service(reopened, f.f.clock, f.authority, budget_config());
+    EXPECT_EQ(service.document_balance("doc1").reserved, 1);
+    budget_error(bu::ErrorCode::invalid_transition, [&] { service.settle(id, bu::Outcome::no_effect, "synthetic-outcome-proof"); });
+    service.reconcile(id, bu::Outcome::no_effect, "synthetic-outcome-proof");
+    service.reconcile(id, bu::Outcome::no_effect, "synthetic-outcome-proof");
+    EXPECT_EQ(service.document_balance("doc1").reserved, 0);
+    EXPECT_EQ(reopened.read_audit(id).size(), 3U);
+    budget_error(bu::ErrorCode::replay, [&] { (void)service.reserve(f.f.action, "one", f.policy); });
+}
+TEST(Budget, DataControlsRejectInvalidFlowsBeforeReservation) {
+    BudgetFixture f;
+    for (const auto& content : {std::string(65537, 'x'), std::string(1, char(0xff)), std::string("a\0b", 3)}) {
+        auto a = f.f.action; a.arguments[1].second = content;
+        budget_error(bu::ErrorCode::data_rejected, [&] { (void)f.service.reserve(a, "bad", f.policy); });
+    }
+    auto a = f.f.action; a.arguments[0].second = "doc2";
+    budget_error(bu::ErrorCode::data_rejected, [&] { (void)f.service.reserve(a, "bad", f.policy); });
+    a = f.f.action; a.tool_id = "email.send"; a.action_id = "send";
+    budget_error(bu::ErrorCode::data_rejected, [&] { (void)f.service.reserve(a, "bad", f.policy); });
+    a = f.f.action; a.tool_id = "document.delete";
+    budget_error(bu::ErrorCode::data_rejected, [&] { (void)f.service.reserve(a, "bad", f.policy); });
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 0);
+}
+TEST(Budget, PermittedDocumentBoundaryAndValidReadWrite) {
+    ApprovalFixture f;
+    Settlement authority;
+    auto config = budget_config(); config.permitted_documents = {"doc1"};
+    bu::Service service(f.store, f.clock, authority, config);
+    const auto policy = budget_policy();
+    auto read = f.action; read.tool_id = "document.read"; read.action_id = "read"; read.arguments.pop_back();
+    (void)service.reserve(read, "read", policy);
+    auto write = f.action; write.arguments[1].second = std::string(65536, 'x');
+    (void)service.reserve(write, "write", policy);
+    auto blocked = write_action("agent", "doc2");
+    budget_error(bu::ErrorCode::data_rejected, [&] { (void)service.reserve(blocked, "blocked", policy); });
+}
+TEST(Budget, AuthorizationAuditFailureRollsBackAllClaims) {
+    BudgetFixture f;
+    const auto approval = f.f.approved();
+    Raw raw(f.f.temp.path());
+    raw.exec("CREATE TRIGGER fail_budget BEFORE INSERT ON audit_events WHEN NEW.kind=5 "
+             "BEGIN SELECT RAISE(ABORT,'synthetic'); END");
+    expect_error(ErrorCode::audit_write_failed, [&] { (void)f.service.reserve(f.f.action, "req1", f.f.policy, approval); });
+    expect_error(ErrorCode::audit_write_failed, [&] { (void)f.reserve("direct"); });
+    EXPECT_TRUE(f.f.store.read_audit(approval).empty());
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 0);
+    raw.exec("DROP TRIGGER fail_budget");
+    (void)f.service.reserve(f.f.action, "req1", f.f.policy, approval);
+    (void)f.reserve("direct");
+}
+TEST(Budget, SettlementAuditFailureRollsBackAccounting) {
+    BudgetFixture f;
+    const auto id = f.reserve("one").id;
+    Raw raw(f.f.temp.path());
+    raw.exec("CREATE TRIGGER fail_settle BEFORE INSERT ON audit_events WHEN NEW.kind=6 "
+             "BEGIN SELECT RAISE(ABORT,'synthetic'); END");
+    expect_error(ErrorCode::audit_write_failed, [&] { f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof"); });
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 1);
+    EXPECT_EQ(f.service.document_balance("doc1").spent, 0);
+    raw.exec("DROP TRIGGER fail_settle");
+    f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof");
+    EXPECT_EQ(f.service.document_balance("doc1").spent, 1);
+}
+TEST(Budget, StorageFailureAndUncertainCommitDoNotClaim) {
+    BudgetFixture f;
+    const auto approval = f.f.approved();
+    Raw raw(f.f.temp.path());
+    raw.exec("CREATE TRIGGER fail_reservation BEFORE INSERT ON reservations BEGIN SELECT RAISE(ABORT,'synthetic'); END");
+    expect_error(ErrorCode::constraint, [&] { (void)f.service.reserve(f.f.action, "req1", f.f.policy, approval); });
+    raw.exec("DROP TRIGGER fail_reservation; BEGIN; SELECT state FROM approvals");
+    expect_error(ErrorCode::commit_uncertain, [&] { (void)f.service.reserve(f.f.action, "req1", f.f.policy, approval); });
+    raw.exec("ROLLBACK");
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 0);
+    EXPECT_TRUE(f.f.store.read_audit(approval).empty());
+    // Explicit attempt after inspection of the confirmed rollback.
+    (void)f.service.reserve(f.f.action, "req1", f.f.policy, approval);
+}
+TEST(Budget, MalformedAccountsAndReservationsFailClosed) {
+    for (const auto mutation : {"UPDATE reservations SET state=4294967297",
+                                 "UPDATE reservations SET state=2",
+                                 "UPDATE reservations SET document='doc2'",
+                                 "UPDATE reservations SET binding_hash=zeroblob(32)",
+                                 "UPDATE approval_requests SET claimed=0"}) {
+        BudgetFixture f;
+        const auto id = f.reserve("one").id;
+        Raw raw(f.f.temp.path());
+        raw.exec("PRAGMA ignore_check_constraints=ON"); raw.exec(mutation);
+        expect_error(ErrorCode::storage_failure, [&] { f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof"); });
+        EXPECT_EQ(f.service.document_balance("doc1").reserved, 1);
+    }
+    BudgetFixture f;
+    Raw raw(f.f.temp.path());
+    raw.exec("PRAGMA ignore_check_constraints=ON; UPDATE budget_accounts SET reserved=-1 WHERE scope=1");
+    expect_error(ErrorCode::storage_failure, [&] { (void)f.reserve("bad"); });
+}
+void budget_concurrency(bool independent) {
+    ApprovalFixture f;
+    Settlement authority;
+    auto config = budget_config(1, 1);
+    bu::Service first(f.store, f.clock, authority, config);
+    Store other_store(f.temp.path());
+    bu::Service second(other_store, f.clock, authority, config);
+    const auto policy = budget_policy();
+    std::barrier start(4);
+    std::atomic<int> wins{0}, exhausted{0}, failures{0};
+    std::array<std::string, 4> ids;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i) threads.emplace_back([&, i] {
+        start.arrive_and_wait();
+        try {
+            ids[static_cast<std::size_t>(i)] = (independent && i % 2 ? second : first)
+                .reserve(f.action, "req" + std::to_string(i), policy).id;
+            ++wins;
+        } catch (const bu::Error& e) { if (e.code() == bu::ErrorCode::exhausted) ++exhausted; else ++failures; }
+        catch (...) { ++failures; }
+    });
+    for (auto& thread : threads) thread.join();
+    EXPECT_EQ(wins.load(), 1); EXPECT_EQ(exhausted.load(), 3); EXPECT_EQ(failures.load(), 0);
+    const auto it = std::find_if(ids.begin(), ids.end(), [](const auto& id) { return !id.empty(); });
+    ASSERT_NE(it, ids.end());
+    threads.clear();
+    std::barrier settle_start(4);
+    for (int i = 0; i < 4; ++i) threads.emplace_back([&, i] {
+        settle_start.arrive_and_wait();
+        try { (independent && i % 2 ? second : first).settle(*it, bu::Outcome::success, "synthetic-outcome-proof"); }
+        catch (...) { ++failures; }
+    });
+    for (auto& thread : threads) thread.join();
+    EXPECT_EQ(failures.load(), 0);
+    EXPECT_EQ(first.document_balance("doc1").spent, 1);
+    EXPECT_EQ(first.document_balance("doc1").reserved, 0);
+    EXPECT_EQ(f.store.read_audit(*it).size(), 2U);
+}
+TEST(Budget, FinalUnitContentionOneStore) { budget_concurrency(false); }
+TEST(Budget, FinalUnitContentionIndependentStores) { budget_concurrency(true); }
+TEST(Budget, ConcurrentReleaseAndReservationRemainBounded) {
+    ApprovalFixture f;
+    Settlement authority;
+    auto config = budget_config(1, 1);
+    bu::Service first(f.store, f.clock, authority, config);
+    Store second_store(f.temp.path());
+    bu::Service second(second_store, f.clock, authority, config);
+    const auto policy = budget_policy();
+    const auto id = first.reserve(f.action, "first", policy).id;
+    std::barrier start(2);
+    std::atomic<int> result{0};
+    std::thread release([&] {
+        start.arrive_and_wait();
+        try { first.settle(id, bu::Outcome::no_effect, "synthetic-outcome-proof"); }
+        catch (...) { result = -1; }
+    });
+    std::thread reserve([&] {
+        start.arrive_and_wait();
+        try { (void)second.reserve(f.action, "second", policy); if (result != -1) result = 1; }
+        catch (const bu::Error& e) { if (e.code() != bu::ErrorCode::exhausted) result = -1; }
+        catch (...) { result = -1; }
+    });
+    release.join(); reserve.join();
+    EXPECT_GE(result.load(), 0);
+    const auto balance = first.document_balance("doc1");
+    EXPECT_EQ(balance.reserved, result == 1 ? 1 : 0);
+    EXPECT_EQ(balance.spent, 0);
+}
+TEST(Budget, SettlementAuthorityMustBindIdOutcomeAndReconciliation) {
+    struct Scoped final : bu::SettlementAuthority {
+        std::string id;
+        bool authorize(std::string_view proof, std::string_view reservation, bu::Outcome outcome, bool reconcile) const override {
+            return proof == "review" && reservation == id && outcome == bu::Outcome::success && reconcile;
+        }
+    } authority;
+    ApprovalFixture f;
+    bu::Service service(f.store, f.clock, authority, budget_config());
+    const auto id = service.reserve(f.action, "one", budget_policy()).id;
+    authority.id = id;
+    budget_error(bu::ErrorCode::unauthorized_settlement, [&] { service.settle(id, bu::Outcome::success, "review"); });
+    budget_error(bu::ErrorCode::unauthorized_settlement, [&] { service.reconcile(id, bu::Outcome::no_effect, "review"); });
+    budget_error(bu::ErrorCode::unauthorized_settlement, [&] { service.reconcile(std::string(32, 'a'), bu::Outcome::success, "review"); });
+    EXPECT_EQ(service.document_balance("doc1").reserved, 1);
+}
+void downgrade_synthetic_v2(Raw& raw) {
+    raw.exec("BEGIN; DROP TABLE reservations; DROP TABLE budget_accounts; DROP TABLE budget_config;"
+             "DROP INDEX audit_correlation; ALTER TABLE audit_events RENAME TO old_audit;"
+             "CREATE TABLE audit_events (sequence INTEGER PRIMARY KEY,correlation TEXT NOT NULL "
+             "CHECK(length(correlation)=32 AND correlation NOT GLOB '*[^0-9a-f]*'),"
+             "kind INTEGER NOT NULL,outcome INTEGER NOT NULL,timestamp_ms INTEGER NOT NULL CHECK(timestamp_ms>0),"
+             "CHECK((kind=1 AND outcome IN (1,2,3)) OR (kind=2 AND outcome=4) OR "
+             "(kind=3 AND outcome IN (5,6,7)) OR (kind=4 AND outcome=8))) STRICT;"
+             "INSERT INTO audit_events SELECT * FROM old_audit; DROP TABLE old_audit;"
+             "CREATE INDEX audit_correlation ON audit_events(correlation,sequence); PRAGMA user_version=2; COMMIT");
+}
+TEST(Budget, MigratesV2PreservingApprovalsReplayAuditAndClock) {
+    Temporary temp;
+    TestClock clock;
+    Authority authority;
+    const auto policy = approval_policy();
+    const auto action = write_action();
+    std::string consumed, pending;
+    std::int64_t sequence = 0;
+    {
+        Store store(temp.path());
+        ap::Service approvals(store, clock, authority);
+        consumed = approvals.request(action, "old", policy, 100);
+        approvals.decide(consumed, true, "synthetic-human-proof");
+        approvals.consume(consumed, "old", action, policy);
+        sequence = store.read_audit(consumed).at(0).sequence;
+        pending = approvals.request(action, "pending", policy, 100);
+        auto tx = store.begin(); tx.put_state("baseline", "preserved"); tx.commit();
+    }
+    { Raw raw(temp.path()); downgrade_synthetic_v2(raw); }
+    Store migrated(temp.path());
+    EXPECT_EQ(migrated.get_state("baseline"), std::optional<std::string>("preserved"));
+    EXPECT_EQ(migrated.read_audit(consumed).at(0).sequence, sequence);
+    ap::Service approvals(migrated, clock, authority);
+    approval_error(ap::ErrorCode::replay, [&] { approvals.consume(consumed, "old", action, policy); });
+    clock.time = 999;
+    approval_error(ap::ErrorCode::clock_rollback, [&] { approvals.decide(pending, true, "synthetic-human-proof"); });
+    clock.time = 1000;
+    approvals.decide(pending, true, "synthetic-human-proof");
+    Settlement settlement;
+    bu::Service budgets(migrated, clock, settlement, budget_config());
+    (void)budgets.reserve(action, "pending", policy, pending);
+    Store reopened(temp.path());
+    EXPECT_EQ(reopened.read_audit(pending).size(), 1U);
+}
+TEST(Budget, FailedV2MigrationLeavesOriginalIntact) {
+    Temporary temp;
+    { Store store(temp.path()); auto tx = store.begin(); tx.put_state("baseline", "preserved");
+      tx.append_audit(decision()); tx.commit(); }
+    {
+        Raw raw(temp.path()); downgrade_synthetic_v2(raw);
+        raw.exec("PRAGMA ignore_check_constraints=ON; UPDATE audit_events SET kind=99");
+    }
+    expect_error(ErrorCode::constraint, [&] { Store store(temp.path()); });
+    Raw raw(temp.path());
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 2);
+    EXPECT_EQ(raw_scalar(raw, "SELECT kind FROM audit_events"), 99);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM state_records WHERE key='baseline'"), 1);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM sqlite_schema WHERE name='budget_accounts'"), 0);
 }
 }  // namespace

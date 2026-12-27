@@ -36,12 +36,13 @@ directory with a protected owner-only DACL.
 ## Schema and migration
 
 The application ID is `0x41474744`. M3A introduced `user_version` 1.
-M3B upgrades it to version 2 in a transaction. See
+M3B upgrades it to version 2 in a transaction. M3C upgrades to version 3
+with budget accounts and reservations. See [durable budgets](m3-budgets.md) and
 [durable approvals](m3-approvals.md) for migration and new tables.
 An empty database with both values zero is initialized in one immediate
 transaction. Existing databases must match the application ID, version
 and exact expected schema. Unknown versions, foreign schemas and altered
-objects are rejected. Only the explicit version 1 to 2 migration is supported.
+objects are rejected. Explicit migrations from version 1 to 2 and 2 to 3 are supported.
 Future migrations require an explicit reviewed transaction, backup and
 compatibility policy.
 

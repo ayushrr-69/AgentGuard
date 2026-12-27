@@ -65,7 +65,7 @@ writes do.
 
 ## Transactions and schema
 
-Schema version 2 adds `approval_requests`, `approvals` and
+Schema version 2 introduced `approval_requests`, `approvals` and
 `approval_clock`. It extends the typed audit combinations with
 APPROVAL_CLAIM/CLAIMED. This event means authorization was claimed, with the
 public approval ID as correlation. It makes no assertion about execution.
@@ -74,6 +74,8 @@ table and index, preserves state and audit rows, and creates the new tables
 in one immediate transaction. Any error rolls back the migration. Unknown
 versions and altered schemas are rejected. Back up the private database
 before upgrading. Older binaries cannot open v2.
+M3C upgrades the database to v3 while preserving these records. See
+[durable budgets](m3-budgets.md).
 
 The page limit is applied and checked before initialization or migration
 writes. Audit rows are copied in sequence-keyed batches of at most 256

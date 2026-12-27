@@ -84,3 +84,13 @@ It has no audit message or document content field. A required audit failure
 poisons the transaction, so a caller cannot commit earlier state changes.
 The gateway does not yet use this store. See [storage](m3-storage.md) and
 the [M3 plan](m3-plan.md) for the future dispatch boundary.
+
+## Budgets and reservations
+
+A budget counts operations against both a principal and a document. A
+reservation holds one unit in each account while the outcome is unknown.
+Confirmed success moves the unit to spent. Confirmed no-effect releases it.
+Uncertain results retain the hold until a trusted reviewer reconciles it.
+The transaction claims the request ID, consumes any approval and records
+the reservation and audit together. See [budgets](m3-budgets.md) for the
+synthetic demonstration and limits of this standalone component.

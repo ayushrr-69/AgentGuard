@@ -209,3 +209,18 @@ The corrections preserve the 102 prior tests and add nine tests. All
 111 tests passed locally in Debug, ASan/UBSan and TSan. Configure,
 build and CTest exited 0 for each profile. TSan used process-local
 `setarch -R`. Hosted results are linked in the correction report.
+
+## M3C verification
+
+See the [budget design and acceptance table](m3-budgets.md#acceptance-evidence)
+for the individual tests. The `Budget` suite covers atomic authorization,
+settlement and reconciliation, data controls, migration and concurrency.
+The final Debug, ASan/UBSan and TSan runs each passed 134/134 tests,
+including all 111 previous tests. Configure, build and CTest exited 0.
+The incompatible sanitizer configuration was rejected. TSan used the
+process-local `setarch -R` workaround. The synthetic budget demo exited 0.
+The hosted run is linked in the M3C review report.
+
+An initial Debug run failed one existing migration assertion that still
+expected schema v2. The assertion now checks v3 after the supported
+v1-to-v2-to-v3 migration. No test was removed.
