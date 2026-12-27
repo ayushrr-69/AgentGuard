@@ -195,3 +195,17 @@ run is recorded in the M3B review report.
 | Atomicity | `ConcurrentConsumptionOneStore`, `ConcurrentConsumptionIndependentStores`, `AuditFailureRollsBackClaimAndConsumption`, `CommitUncertainDoesNotRetryOrPersistPartialClaim` |
 | Migration and limits | `MigratesV1WithoutLosingStateOrAudit`, `FailedMigrationLeavesOriginalDatabaseIntact`, `CapacityExhaustionNeverEvictsReplayRecords`, `RejectsInvalidAndOversizedInputsWithoutTruncation`, `AcceptsBoundaryContentAndRequestId` |
 | Data exclusion | `AuditAndApprovalRowsContainNoPlaintextPayloadOrProof` |
+
+### M3B focused corrections
+
+| Finding | Evidence |
+| --- | --- |
+| F1 | `Approval.PendingConsumptionAndRepeatedDecisionPersistExpiration`, `UnauthorizedAndMismatchedCallsCannotExpireRecords`, `DenyPrecedenceStillPersistsObservedExpiration` |
+| F2 | `Approval.MigratesLargeV1WithExactSequencesAndReopens`, `LateMigrationFailureRollsBackAllBatches`, `OversizedDatabaseIsRejectedBeforeMigration` |
+| F3 | `Approval.MalformedPersistedRecordsCannotClaim` exercises invalid integer states, reviewer identities and replay links using synthetic SQL. |
+| F4 | `Approval.DocumentReadBindsExactResourceAndArguments`, `SyntheticEmailSchemaBindsRecipientBodyAndIdentity` |
+
+The corrections preserve the 102 prior tests and add nine tests. All
+111 tests passed locally in Debug, ASan/UBSan and TSan. Configure,
+build and CTest exited 0 for each profile. TSan used process-local
+`setarch -R`. Hosted results are linked in the correction report.

@@ -525,6 +525,49 @@ TEST(Approval, PendingExpiresAtDecision) {
     approval_error(ap::ErrorCode::expired, [&] { f.service.decide(id, true, "synthetic-human-proof"); });
     approval_error(ap::ErrorCode::invalid_transition, [&] { f.service.decide(id, true, "synthetic-human-proof"); });
 }
+TEST(Approval, PendingConsumptionAndRepeatedDecisionPersistExpiration) {
+    for (const bool approved : {false, true}) {
+        ApprovalFixture f;
+        const auto id = f.service.request(f.action, "req", f.policy, 100);
+        if (approved) f.service.decide(id, true, "synthetic-human-proof");
+        f.clock.time = 1100;
+        approval_error(ap::ErrorCode::expired, [&] {
+            if (approved) f.service.decide(id, false, "synthetic-human-proof");
+            else f.service.consume(id, "req", f.action, f.policy);
+        });
+        f.clock.time = 1000;
+        Store reopened(f.temp.path());
+        ap::Service service(reopened, f.clock, f.authority);
+        approval_error(ap::ErrorCode::expired, [&] { service.consume(id, "req", f.action, f.policy); });
+        approval_error(ap::ErrorCode::invalid_transition, [&] { service.decide(id, true, "synthetic-human-proof"); });
+        approval_error(ap::ErrorCode::clock_rollback, [&] { (void)service.request(f.action, "new", f.policy, 100); });
+        EXPECT_TRUE(reopened.read_audit(id).empty());
+    }
+}
+TEST(Approval, UnauthorizedAndMismatchedCallsCannotExpireRecords) {
+    ApprovalFixture f;
+    const auto id = f.service.request(f.action, "req", f.policy, 100);
+    f.clock.time = 1100;
+    approval_error(ap::ErrorCode::unauthorized_approver, [&] { f.service.decide(id, true, "unknown"); });
+    approval_error(ap::ErrorCode::self_approval, [&] { f.service.decide(id, true, "synthetic-self-proof"); });
+    auto changed = f.action;
+    changed.arguments[1].second = "different";
+    approval_error(ap::ErrorCode::binding_mismatch, [&] { f.service.consume(id, "req", changed, f.policy); });
+    // No failed caller advanced the clock or changed the pending state.
+    f.clock.time = 1000;
+    f.service.decide(id, true, "synthetic-human-proof");
+    f.service.consume(id, "req", f.action, f.policy);
+}
+TEST(Approval, DenyPrecedenceStillPersistsObservedExpiration) {
+    ApprovalFixture f;
+    const auto id = f.approved();
+    using namespace policy_test;
+    const auto denied = snapshot({rule("d", "deny", "doc1", "local", "agent", "document.write", "write")});
+    f.clock.time = 1100;
+    approval_error(ap::ErrorCode::policy_denied, [&] { f.service.consume(id, "req1", f.action, denied); });
+    f.clock.time = 1000;
+    approval_error(ap::ErrorCode::expired, [&] { f.service.consume(id, "req1", f.action, f.policy); });
+}
 TEST(Approval, BindsEveryActionField) {
     ApprovalFixture f;
     const auto id = f.approved();
@@ -726,6 +769,54 @@ TEST(Approval, FailedMigrationLeavesOriginalDatabaseIntact) {
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM sqlite_schema WHERE name='approvals'"), 0);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM state_records"), 1);
 }
+void populate_v1(Raw& raw) {
+    raw.exec("DELETE FROM audit_events;"
+             "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<20000) "
+             "INSERT INTO audit_events SELECT x*3,'00112233445566778899aabbccddeeff',1,1,x FROM n");
+}
+TEST(Approval, MigratesLargeV1WithExactSequencesAndReopens) {
+    Temporary temp;
+    { Raw raw(temp.path()); create_v1(raw); populate_v1(raw); }
+    { Store migrated(temp.path()); EXPECT_EQ(migrated.get_state("baseline"), std::optional<std::string>("abc")); }
+    { Store reopened(temp.path()); EXPECT_EQ(reopened.get_state("baseline"), std::optional<std::string>("abc")); }
+    Raw raw(temp.path());
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 2);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 20000);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events WHERE sequence!=timestamp_ms*3 OR "
+                              "timestamp_ms NOT BETWEEN 1 AND 20000 OR kind!=1 OR outcome!=1 OR "
+                              "correlation!='00112233445566778899aabbccddeeff'"), 0);
+}
+TEST(Approval, LateMigrationFailureRollsBackAllBatches) {
+    Temporary temp;
+    {
+        Raw raw(temp.path());
+        create_v1(raw); populate_v1(raw);
+        raw.exec("PRAGMA ignore_check_constraints=ON; UPDATE audit_events SET kind=99 WHERE sequence=60000");
+    }
+    expect_error(ErrorCode::constraint, [&] { Store store(temp.path()); });
+    Raw raw(temp.path());
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 1);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 20000);
+    EXPECT_EQ(raw_scalar(raw, "SELECT kind FROM audit_events WHERE sequence=60000"), 99);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM sqlite_schema WHERE name='audit_correlation'"), 1);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM sqlite_schema WHERE name IN ('audit_events_v1','approvals')"), 0);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM state_records WHERE key='baseline' AND value=x'616263'"), 1);
+}
+TEST(Approval, OversizedDatabaseIsRejectedBeforeMigration) {
+    Temporary temp;
+    {
+        Raw raw(temp.path());
+        create_v1(raw);
+        raw.exec("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<55000) "
+                 "INSERT INTO state_records SELECT printf('key%d',x),zeroblob(1024) FROM n");
+        ASSERT_GT(raw_scalar(raw, "PRAGMA page_count"), 16384);
+    }
+    expect_error(ErrorCode::operation_limit, [&] { Store store(temp.path()); });
+    Raw raw(temp.path());
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 1);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM state_records"), 55001);
+    EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM sqlite_schema WHERE name='approvals'"), 0);
+}
 TEST(Approval, AuditAndApprovalRowsContainNoPlaintextPayloadOrProof) {
     ApprovalFixture f;
     const auto id = f.approved();
@@ -735,5 +826,67 @@ TEST(Approval, AuditAndApprovalRowsContainNoPlaintextPayloadOrProof) {
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM approvals WHERE approver_subject='human'"), 1);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events WHERE kind=4 AND outcome=8"), 1);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM approval_requests WHERE length(digest)=32"), 1);
+}
+TEST(Approval, MalformedPersistedRecordsCannotClaim) {
+    for (const auto mutation : {
+            "UPDATE approvals SET state=4294967298",
+            "UPDATE approvals SET state=1",
+            "UPDATE approvals SET approver_issuer='',approver_subject=''",
+            "UPDATE approvals SET approver_subject='agent'",
+            "UPDATE approvals SET approver_subject='bad reviewer'",
+            "UPDATE approvals SET state=3,approver_subject=''",
+            "UPDATE approvals SET state=4,approver_subject=''",
+            "UPDATE approvals SET state=5",
+            "UPDATE approval_requests SET claimed=1",
+            "UPDATE approval_requests SET digest=zeroblob(32)",
+            "DELETE FROM approval_requests"}) {
+        ApprovalFixture f;
+        const auto id = f.approved();
+        Raw raw(f.temp.path());
+        raw.exec("PRAGMA ignore_check_constraints=ON");
+        raw.exec(mutation);
+        expect_error(ErrorCode::storage_failure, [&] { f.service.consume(id, "req1", f.action, f.policy); });
+        expect_error(ErrorCode::storage_failure, [&] { f.service.decide(id, true, "synthetic-human-proof"); });
+        EXPECT_TRUE(f.store.read_audit(id).empty());
+    }
+}
+TEST(Approval, DocumentReadBindsExactResourceAndArguments) {
+    ApprovalFixture f;
+    using namespace policy_test;
+    const auto policy = snapshot({rule("read", "require_approval")});
+    ap::Action action{{"local", "agent"}, "document.read", "read",
+                      {{"document_id", "doc1"}}, {{"document_id", "doc1"}}, "test-v1"};
+    const auto id = f.service.request(action, "read1", policy, 100);
+    f.service.decide(id, true, "synthetic-human-proof");
+    auto changed = action;
+    changed.resources[0].id = "doc2"; changed.arguments[0].second = "doc2";
+    approval_error(ap::ErrorCode::binding_mismatch, [&] { f.service.consume(id, "read1", changed, policy); });
+    changed = action; changed.arguments.emplace_back("content", "extra");
+    approval_error(ap::ErrorCode::invalid_input, [&] { f.service.consume(id, "read1", changed, policy); });
+    changed = action; changed.arguments[0].second = "doc2";
+    approval_error(ap::ErrorCode::invalid_input, [&] { f.service.consume(id, "read1", changed, policy); });
+    f.service.consume(id, "read1", action, policy);
+    EXPECT_EQ(f.store.read_audit(id).size(), 1U);
+}
+TEST(Approval, SyntheticEmailSchemaBindsRecipientBodyAndIdentity) {
+    ApprovalFixture f;
+    using namespace policy_test;
+    const auto policy = snapshot({rule("mail", "require_approval", "person@example.test", "local",
+                                       "agent", "email.send", "send", "email_recipient")});
+    ap::Action action{{"local", "agent"}, "email.send", "send",
+                      {{"email_recipient", "person@example.test"}},
+                      {{"recipient", "person@example.test"}, {"body", "synthetic message"}}, "test-v1"};
+    const auto id = f.service.request(action, "mail1", policy, 100);
+    f.service.decide(id, true, "synthetic-human-proof");
+    auto changed = action; changed.arguments[1].second = "changed";
+    approval_error(ap::ErrorCode::binding_mismatch, [&] { f.service.consume(id, "mail1", changed, policy); });
+    changed = action; changed.resources[0].id = "other@example.test"; changed.arguments[0].second = "other@example.test";
+    approval_error(ap::ErrorCode::binding_mismatch, [&] { f.service.consume(id, "mail1", changed, policy); });
+    changed = action; changed.action_id = "read";
+    approval_error(ap::ErrorCode::invalid_input, [&] { f.service.consume(id, "mail1", changed, policy); });
+    changed = action; changed.resources[0].id = "person@EXAMPLE.test"; changed.arguments[0].second = changed.resources[0].id;
+    approval_error(ap::ErrorCode::policy_denied, [&] { (void)f.service.request(changed, "mail2", policy, 100); });
+    f.service.consume(id, "mail1", action, policy);
+    EXPECT_EQ(f.store.read_audit(id).size(), 1U);
 }
 }  // namespace

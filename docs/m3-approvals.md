@@ -23,6 +23,15 @@ its own approver.
 REJECTED, EXPIRED and CONSUMED are terminal. APPROVED cannot be changed
 by a second decision. Expiration is recorded when a decision or consumption
 observes it. A request expires at its deadline, including equality.
+Decision calls authenticate and authorize the reviewer, validate the stored
+record and replay binding, and reject self-approval before checking time.
+For PENDING and APPROVED records, a due deadline is persisted even on a
+repeated decision. Terminal decisions are rejected without changing state.
+Consumption validates the action and stored binding first. For a matching
+PENDING or APPROVED record it checks policy and time. An explicit policy
+denial takes precedence in the returned error, while a due expiration is
+still committed. A pending, unexpired record cannot be consumed. Invalid
+authority, mismatched actions and malformed records never change state.
 TTL is 1 through 86,400,000 milliseconds. The clock must return positive
 milliseconds. A durable high-water mark rejects times earlier than the last
 committed observation, including after reopening. This does not detect a
@@ -50,6 +59,9 @@ reviewer identity is recorded on a decision. Hashes bind bytes and do not
 encrypt low-entropy data. Keep the database private. Policy publishers must
 never reuse a version for different policy content. The host must provide
 the applicable current snapshot at consumption. A deny always wins.
+The email schema is synthetic approval data only. No email executor or
+transmission is implemented. Document reads bind the document ID just as
+writes do.
 
 ## Transactions and schema
 
@@ -62,6 +74,13 @@ table and index, preserves state and audit rows, and creates the new tables
 in one immediate transaction. Any error rolls back the migration. Unknown
 versions and altered schemas are rejected. Back up the private database
 before upgrading. Older binaries cannot open v2.
+
+The page limit is applied and checked before initialization or migration
+writes. Audit rows are copied in sequence-keyed batches of at most 256
+within the same transaction, with the new index maintained incrementally.
+Each statement retains the ordinary progress budget. Total migration work
+also depends on the bounded database size. A capacity or statement failure
+rolls back the entire migration, including completed batches.
 
 Consumption holds a SQLite immediate write transaction while checking the
 binding, state, policy and time. It claims the principal-scoped request ID,
@@ -80,6 +99,16 @@ new requests fail closed. Database size limits may be reached sooner.
 There is no automatic eviction or reset. Any future archival design must
 preserve replay protection. The M3A private-directory, local filesystem,
 bounded lock and storage requirements still apply.
+Replay protection currently covers approval claims. Future direct-ALLOW
+operations must also claim request IDs in the integrated authorization
+transaction before dispatch.
+
+Stored state integers are range-checked before conversion. Pending records
+have no reviewer. Approved, consumed and rejected records require a valid
+distinct reviewer. Expired records may have no reviewer when they expired
+from pending, or a valid distinct reviewer when they expired from approved.
+The replay binding must match the action digest and be claimed exactly when
+the approval is consumed. Inconsistent records fail closed.
 
 ## Synthetic demonstration
 

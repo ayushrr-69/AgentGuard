@@ -267,9 +267,29 @@ struct Store::Impl {
                 exec("DROP INDEX audit_correlation");
                 exec("ALTER TABLE audit_events RENAME TO audit_events_v1");
                 exec(audit_v2_sql);
-                exec("INSERT INTO audit_events SELECT * FROM audit_events_v1");
-                exec("DROP TABLE audit_events_v1");
+                // Build the index incrementally. Each keyset batch is a bounded
+                // statement inside this single migration transaction.
                 exec(index_sql);
+                std::optional<std::int64_t> after;
+                for (;;) {
+                    std::optional<std::int64_t> last;
+                    {
+                        auto rows = statement(after
+                            ? "SELECT sequence FROM audit_events_v1 WHERE sequence>?1 ORDER BY sequence LIMIT 256"
+                            : "SELECT sequence FROM audit_events_v1 ORDER BY sequence LIMIT 256");
+                        if (after) rows.integer(1, *after);
+                        while (rows.row()) last = rows.number(0);
+                    }
+                    if (!last) break;
+                    auto copy = statement(after
+                        ? "INSERT INTO audit_events SELECT * FROM audit_events_v1 WHERE sequence>?1 AND sequence<=?2"
+                        : "INSERT INTO audit_events SELECT * FROM audit_events_v1 WHERE sequence<=?1");
+                    if (after) { copy.integer(1, *after); copy.integer(2, *last); }
+                    else copy.integer(1, *last);
+                    copy.done();
+                    after = last;
+                }
+                exec("DROP TABLE audit_events_v1");
                 exec(requests_sql);
                 exec(approvals_sql);
                 exec(clock_sql);
@@ -317,9 +337,9 @@ Store::Store(const std::string& path) : impl_(std::make_shared<Impl>()) {
     impl_->exec("PRAGMA synchronous=EXTRA");
     if (impl_->scalar("PRAGMA synchronous") != 3 || impl_->scalar("PRAGMA page_size") != 4096)
         throw Error(ErrorCode::unsupported_schema);
-    impl_->initialize();
     impl_->exec("PRAGMA max_page_count=16384");
     if (impl_->scalar("PRAGMA max_page_count") > 16384) throw Error(ErrorCode::operation_limit);
+    impl_->initialize();
 }
 Store::~Store() = default;
 
@@ -565,15 +585,23 @@ struct Record {
 };
 template<class Db> Record read_record(Db& db, std::string_view id) {
     if (!valid_correlation(id)) invalid();
-    auto s = db.statement("SELECT issuer,subject,request_id,digest,state,expires FROM approvals WHERE id=?1");
+    auto s = db.statement("SELECT issuer,subject,request_id,digest,state,expires,approver_issuer,approver_subject FROM approvals WHERE id=?1");
     s.text(1, id);
     if (!s.row()) throw Error(Code::not_found);
+    const auto raw_state = s.number(4);
+    if (raw_state < 1 || raw_state > 5) throw storage::Error(storage::ErrorCode::storage_failure);
     Record r{{s.text_value(0, 128), s.text_value(1, 128)}, s.text_value(2, max_request_id),
-             s.blob_value(3, 32), static_cast<State>(s.number(4)), s.number(5)};
+             s.blob_value(3, 32), static_cast<State>(raw_state), s.number(5)};
+    const policy::Principal reviewer{s.text_value(6, 128), s.text_value(7, 128)};
     s.done();
+    const bool no_reviewer = reviewer.issuer.empty() && reviewer.subject.empty();
+    const bool valid_reviewer = principal_part(reviewer.issuer) && principal_part(reviewer.subject) &&
+                                reviewer != r.principal;
+    const bool reviewer_ok = r.state == State::pending ? no_reviewer :
+                             r.state == State::expired ? no_reviewer || valid_reviewer : valid_reviewer;
     if (!principal_part(r.principal.issuer) || !principal_part(r.principal.subject) ||
         !identifier(r.request_id, max_request_id) || r.hash.size() != 32 ||
-        static_cast<int>(r.state) < 1 || static_cast<int>(r.state) > 5 || r.expires <= 0)
+        !reviewer_ok || r.expires <= 0)
         throw storage::Error(storage::ErrorCode::storage_failure);
     return r;
 }
@@ -588,6 +616,23 @@ template<class Db> std::pair<std::string, bool> read_binding(Db& db, const polic
     if (hash.size() != 32 || (claimed != 0 && claimed != 1))
         throw storage::Error(storage::ErrorCode::storage_failure);
     return {std::move(hash), claimed == 1};
+}
+template<class Db> void validate_binding(Db& db, const Record& record) {
+    try {
+        const auto [hash, claimed] = read_binding(db, record.principal, record.request_id);
+        if (hash != record.hash || claimed != (record.state == State::consumed))
+            throw storage::Error(storage::ErrorCode::storage_failure);
+    } catch (const Error& e) {
+        if (e.code() != Code::not_found) throw;
+        throw storage::Error(storage::ErrorCode::storage_failure);
+    }
+}
+template<class Db> bool expire_if_due(Db& db, std::string_view id, const Record& record,
+                                      const Clock& clock, std::int64_t& now) {
+    now = advance_clock(db, clock);
+    if (now < record.expires) return false;
+    set_state(db, id, State::expired);
+    return true;
 }
 } // namespace
 
@@ -657,13 +702,14 @@ void Service::decide(std::string_view approval_id, bool approve, std::string_vie
     auto& db = *tx.scope_->impl;
     const auto record = read_record(db, approval_id);
     if (*approver == record.principal) throw Error(Code::self_approval);
-    if (record.state != State::pending) throw Error(Code::invalid_transition);
-    const auto now = advance_clock(db, clock_);
-    if (now >= record.expires) {
-        set_state(db, approval_id, State::expired);
+    validate_binding(db, record);
+    if (record.state != State::pending && record.state != State::approved) throw Error(Code::invalid_transition);
+    std::int64_t now = 0;
+    if (expire_if_due(db, approval_id, record, clock_, now)) {
         tx.commit();
         throw Error(Code::expired);
     }
+    if (record.state != State::pending) throw Error(Code::invalid_transition);
     set_state(db, approval_id, approve ? State::approved : State::rejected, *approver);
     tx.commit();
 }
@@ -676,18 +722,24 @@ void Service::consume(std::string_view approval_id, std::string_view request_id,
     const auto record = read_record(db, approval_id);
     if (record.principal != action.principal || record.request_id != request_id || record.hash != hash)
         throw Error(Code::binding_mismatch);
-    const auto [bound_hash, claimed] = read_binding(db, action.principal, request_id);
-    if (bound_hash != hash) throw Error(Code::request_conflict);
-    if (claimed || record.state == State::consumed) throw Error(Code::replay);
+    validate_binding(db, record);
+    if (record.state == State::consumed) throw Error(Code::replay);
     if (record.state == State::expired) throw Error(Code::expired);
-    if (record.state != State::approved) throw Error(Code::invalid_transition);
-    require_policy(action, snapshot);
-    const auto now = advance_clock(db, clock_);
-    if (now >= record.expires) {
-        set_state(db, approval_id, State::expired);
+    if (record.state != State::approved && record.state != State::pending) throw Error(Code::invalid_transition);
+    std::optional<Code> policy_error;
+    try { require_policy(action, snapshot); }
+    catch (const Error& e) {
+        if (e.code() != Code::policy_denied && e.code() != Code::approval_not_required) throw;
+        policy_error = e.code();
+    }
+    std::int64_t now = 0;
+    if (expire_if_due(db, approval_id, record, clock_, now)) {
         tx.commit();
+        if (policy_error) throw Error(*policy_error);
         throw Error(Code::expired);
     }
+    if (policy_error) throw Error(*policy_error);
+    if (record.state != State::approved) throw Error(Code::invalid_transition);
     {
         auto s = db.statement("UPDATE approval_requests SET claimed=1 WHERE issuer=?1 AND subject=?2 AND request_id=?3 AND claimed=0");
         s.text(1, action.principal.issuer); s.text(2, action.principal.subject); s.text(3, request_id); s.done();
