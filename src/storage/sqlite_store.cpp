@@ -20,7 +20,7 @@
 namespace agentguard::storage {
 namespace {
 constexpr int application_id = 0x41474744;
-constexpr int schema_version = 3;
+constexpr int schema_version = 4;
 constexpr auto lock_timeout = std::chrono::milliseconds(250);
 constexpr char state_sql[] =
     "CREATE TABLE state_records (key TEXT PRIMARY KEY NOT NULL CHECK(length(key) BETWEEN 1 AND 64),"
@@ -75,6 +75,10 @@ constexpr char reservations_sql[] =
     "state INTEGER NOT NULL CHECK(state BETWEEN 1 AND 4),created_ms INTEGER NOT NULL CHECK(created_ms>0),"
     "binding_hash BLOB NOT NULL CHECK(length(binding_hash)=32),"
     "UNIQUE(issuer,subject,request_id)) STRICT";
+constexpr char principal_index_sql[] =
+    "CREATE INDEX reservation_principal ON reservations(issuer,subject,id)";
+constexpr char document_index_sql[] =
+    "CREATE INDEX reservation_document ON reservations(document,id)";
 
 [[noreturn]] void fail(int rc) {
     const int primary = rc & 0xff;
@@ -261,7 +265,8 @@ struct Store::Impl {
     void verify_schema(int version) {
         constexpr std::array<std::pair<const char*, const char*>, 3> expected{{
             {"state_records", state_sql}, {"audit_events", audit_sql}, {"audit_correlation", index_sql}}};
-        if (scalar("SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") != (version == 1 ? 3 : version == 2 ? 6 : 9))
+        if (scalar("SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") !=
+            (version == 1 ? 3 : version == 2 ? 6 : version == 3 ? 9 : 11))
             throw Error(ErrorCode::unsupported_schema);
         for (const auto& [name, sql] : expected) {
             auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
@@ -293,8 +298,18 @@ struct Store::Impl {
                 s.done();
             }
         }
+        if (version >= 4) {
+            constexpr std::array<std::pair<const char*, const char*>, 2> indexes{{
+                {"reservation_principal", principal_index_sql}, {"reservation_document", document_index_sql}}};
+            for (const auto& [name, sql] : indexes) {
+                auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
+                s.text(1, name);
+                if (!s.row() || s.text_value(0, 4096) != sql) throw Error(ErrorCode::unsupported_schema);
+                s.done();
+            }
+        }
     }
-    void migrate_audit(const char* new_sql) {
+    void migrate_audit(const char* new_sql, int source_version) {
         exec("DROP INDEX audit_correlation");
         exec("ALTER TABLE audit_events RENAME TO audit_events_old");
         exec(new_sql);
@@ -304,10 +319,21 @@ struct Store::Impl {
             std::optional<std::int64_t> last;
             {
                 auto rows = statement(after
-                    ? "SELECT sequence FROM audit_events_old WHERE sequence>?1 ORDER BY sequence LIMIT 256"
-                    : "SELECT sequence FROM audit_events_old ORDER BY sequence LIMIT 256");
+                    ? "SELECT sequence,correlation,kind,outcome,timestamp_ms FROM audit_events_old WHERE sequence>?1 ORDER BY sequence LIMIT 256"
+                    : "SELECT sequence,correlation,kind,outcome,timestamp_ms FROM audit_events_old ORDER BY sequence LIMIT 256");
                 if (after) rows.integer(1, *after);
-                while (rows.row()) last = rows.number(0);
+                while (rows.row()) {
+                    const auto sequence = rows.number(0);
+                    const auto correlation = rows.text_value(1, 32);
+                    const auto kind = rows.number(2), outcome = rows.number(3), timestamp = rows.number(4);
+                    if (sequence <= 0 || (last && sequence <= *last) ||
+                        kind < 1 || kind > (source_version == 1 ? 3 : 4) ||
+                        outcome < 1 || outcome > (source_version == 1 ? 7 : 8) ||
+                        !valid_event({correlation, static_cast<AuditKind>(kind),
+                                      static_cast<AuditOutcome>(outcome), timestamp}))
+                        throw Error(ErrorCode::constraint, SQLITE_CONSTRAINT);
+                    last = sequence;
+                }
             }
             if (!last) break;
             auto copy = statement(after
@@ -319,6 +345,18 @@ struct Store::Impl {
             after = last;
         }
         exec("DROP TABLE audit_events_old");
+    }
+    void create_reservation_indexes() {
+        // Index construction is a one-time scan. Bound its input first and
+        // retain a separate finite VM budget for SQLite's index sorter.
+        if (scalar("SELECT count(*) FROM reservations") > 10000)
+            throw Error(ErrorCode::operation_limit);
+        for (const auto* sql : {principal_index_sql, document_index_sql}) {
+            budget = 1000;
+            const int rc = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
+            budget = 100;
+            check(rc);
+        }
     }
     void initialize() {
         exec("BEGIN IMMEDIATE");
@@ -338,7 +376,7 @@ struct Store::Impl {
             }
             if (version == 1) {
                 verify_schema(1);
-                migrate_audit(audit_v2_sql);
+                migrate_audit(audit_v2_sql, 1);
                 exec(requests_sql);
                 exec(approvals_sql);
                 exec(clock_sql);
@@ -348,11 +386,17 @@ struct Store::Impl {
             }
             if (version == 2) {
                 verify_schema(2);
-                migrate_audit(audit_v3_sql);
+                migrate_audit(audit_v3_sql, 2);
                 exec(config_sql);
                 exec(accounts_sql);
                 exec(reservations_sql);
                 exec("PRAGMA user_version=3");
+                version = 3;
+            }
+            if (version == 3) {
+                verify_schema(3);
+                create_reservation_indexes();
+                exec("PRAGMA user_version=4");
             }
             verify_schema(schema_version);
             exec("COMMIT");
@@ -887,6 +931,64 @@ template<class Db> Balance account(Db& db, int scope, std::string_view issuer, s
         corrupt();
     return b;
 }
+// Verify the two affected accounts against their indexed ledger ranges.
+// Batches bound each statement; the permanent binding cap bounds total work.
+template<class Db> Balance checked_account(Db& db, const Configuration& config, int scope,
+    std::string_view issuer, std::string_view subject, std::string_view document, std::int64_t limit) {
+    const auto balance = account(db, scope, issuer, subject, document, limit);
+    std::int64_t spent = 0, reserved = 0;
+    std::size_t seen = 0;
+    std::string cursor;
+    bool first = true;
+    for (;;) {
+        std::string sql =
+            "SELECT r.id,r.issuer,r.subject,r.request_id,r.digest,r.document,r.state,r.created_ms,"
+            "r.binding_hash,q.digest,q.claimed FROM reservations r ";
+        sql += scope == 1 ? "INDEXED BY reservation_principal " : "INDEXED BY reservation_document ";
+        sql += "LEFT JOIN approval_requests q ON q.issuer=r.issuer AND q.subject=r.subject AND q.request_id=r.request_id WHERE ";
+        sql += scope == 1 ? "r.issuer=?1 AND r.subject=?2 " : "r.document=?1 ";
+        sql += first ? "AND r.id>=?3 " : "AND r.id>?3 ";
+        sql += "ORDER BY r.id LIMIT 256";
+        auto s = db.statement(sql.c_str());
+        s.text(1, scope == 1 ? issuer : document);
+        if (scope == 1) s.text(2, subject);
+        s.text(3, cursor);
+        std::size_t batch = 0;
+        while (s.row()) {
+            const auto id = s.text_value(0, 32);
+            const policy::Principal p{s.text_value(1, 128), s.text_value(2, 128)};
+            const auto request = s.text_value(3, approval::max_request_id);
+            const auto hash = s.blob_value(4, 32), doc = s.text_value(5, 128);
+            const auto state = s.number(6), created = s.number(7);
+            const auto seal = s.blob_value(8, 32), linked_hash = s.blob_value(9, 32);
+            const auto claimed = s.number(10);
+            const auto pi = std::lower_bound(config.principals.begin(), config.principals.end(), p,
+                [](const auto& entry, const auto& key) {
+                    return std::tie(entry.principal.issuer, entry.principal.subject) < std::tie(key.issuer, key.subject);
+                });
+            const auto di = std::lower_bound(config.documents.begin(), config.documents.end(), doc,
+                [](const auto& entry, const auto& key) { return entry.document < key; });
+            const bool known_principal = pi != config.principals.end() && pi->principal == p;
+            const bool known_document = di != config.documents.end() && di->document == doc;
+            if (!storage::valid_correlation(id) || (!first && id <= cursor) ||
+                !approval::principal_part(p.issuer) || !approval::principal_part(p.subject) ||
+                !approval::identifier(request, approval::max_request_id) || hash.size() != 32 ||
+                !known_principal || !known_document ||
+                !std::binary_search(config.permitted_documents.begin(), config.permitted_documents.end(), doc) ||
+                state < 1 || state > 4 || created <= 0 || claimed != 1 || linked_hash != hash ||
+                seal != reservation_hash(id, p, request, hash, doc, created) ||
+                ++seen > approval::max_bindings) corrupt();
+            if (state == 2) ++spent;
+            if (state == 1 || state == 4) ++reserved;
+            cursor = id;
+            first = false;
+            ++batch;
+        }
+        if (batch < 256) break;
+    }
+    if (spent != balance.spent || reserved != balance.reserved) corrupt();
+    return balance;
+}
 template<class Db> void update_account(Db& db, int scope, std::string_view issuer, std::string_view subject,
                                        std::string_view document, const Balance& b) {
     auto s = db.statement("UPDATE budget_accounts SET spent=?1,reserved=?2 WHERE scope=?3 AND issuer=?4 AND subject=?5 AND document=?6");
@@ -1026,8 +1128,8 @@ Reservation Service::reserve(const approval::Action& action, std::string_view re
         static_cast<std::int64_t>(approval::max_bindings)) reject(Code::exhausted);
     const auto pl = principal_limit(config_, action.principal);
     const auto dl = document_limit(config_, doc);
-    auto p = account(db, 1, action.principal.issuer, action.principal.subject, "", pl);
-    auto d = account(db, 2, "", "", doc, dl);
+    auto p = checked_account(db, config_, 1, action.principal.issuer, action.principal.subject, "", pl);
+    auto d = checked_account(db, config_, 2, "", "", doc, dl);
     if (p.reserved == p.limit - p.spent || d.reserved == d.limit - d.spent) reject(Code::exhausted);
     // All checks precede any replay, approval or accounting changes.
     if (needs_approval) {
@@ -1089,8 +1191,8 @@ void Service::finish(std::string_view id, Outcome outcome, std::string_view proo
     validate_reservation_audit(db, id, state);
     const auto pl = principal_limit(config_, principal);
     const auto dl = document_limit(config_, doc);
-    auto p = account(db, 1, principal.issuer, principal.subject, "", pl);
-    auto d = account(db, 2, "", "", doc, dl);
+    auto p = checked_account(db, config_, 1, principal.issuer, principal.subject, "", pl);
+    auto d = checked_account(db, config_, 2, "", "", doc, dl);
     if (state == static_cast<int>(outcome)) return;
     if ((!reconciliation && state != 1) || (reconciliation && state != 4)) reject(Code::invalid_transition);
     if (p.reserved < 1 || d.reserved < 1) corrupt();
@@ -1112,11 +1214,11 @@ void Service::finish(std::string_view id, Outcome outcome, std::string_view proo
 Balance Service::principal_balance(const policy::Principal& principal) {
     const auto limit = principal_limit(config_, principal);
     auto tx = store_.begin();
-    return account(*tx.scope_->impl, 1, principal.issuer, principal.subject, "", limit);
+    return checked_account(*tx.scope_->impl, config_, 1, principal.issuer, principal.subject, "", limit);
 }
 Balance Service::document_balance(std::string_view doc) {
     const auto limit = document_limit(config_, doc);
     auto tx = store_.begin();
-    return account(*tx.scope_->impl, 2, "", "", doc, limit);
+    return checked_account(*tx.scope_->impl, config_, 2, "", "", doc, limit);
 }
 } // namespace agentguard::budget

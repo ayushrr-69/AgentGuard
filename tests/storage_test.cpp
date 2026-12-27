@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <sqlite3.h>
+#include <openssl/evp.h>
 
 #include <array>
 #include <atomic>
@@ -758,7 +759,7 @@ TEST(Approval, MigratesV1WithoutLosingStateOrAudit) {
     Store reopened(temp.path());
     EXPECT_EQ(reopened.read_audit(correlation).size(), 1U);
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 3);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 4);
 }
 TEST(Approval, FailedMigrationLeavesOriginalDatabaseIntact) {
     Temporary temp;
@@ -781,7 +782,7 @@ TEST(Approval, MigratesLargeV1WithExactSequencesAndReopens) {
     { Store migrated(temp.path()); EXPECT_EQ(migrated.get_state("baseline"), std::optional<std::string>("abc")); }
     { Store reopened(temp.path()); EXPECT_EQ(reopened.get_state("baseline"), std::optional<std::string>("abc")); }
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 3);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 4);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 20000);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events WHERE sequence!=timestamp_ms*3 OR "
                               "timestamp_ms NOT BETWEEN 1 AND 20000 OR kind!=1 OR outcome!=1 OR "
@@ -1135,7 +1136,7 @@ TEST(Budget, MalformedAccountsAndReservationsFailClosed) {
         Raw raw(f.f.temp.path());
         raw.exec("PRAGMA ignore_check_constraints=ON"); raw.exec(mutation);
         expect_error(ErrorCode::storage_failure, [&] { f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof"); });
-        EXPECT_EQ(f.service.document_balance("doc1").reserved, 1);
+        EXPECT_EQ(raw_scalar(raw, "SELECT reserved FROM budget_accounts WHERE scope=2 AND document='doc1'"), 1);
     }
     BudgetFixture f;
     Raw raw(f.f.temp.path());
@@ -1285,5 +1286,173 @@ TEST(Budget, FailedV2MigrationLeavesOriginalIntact) {
     EXPECT_EQ(raw_scalar(raw, "SELECT kind FROM audit_events"), 99);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM state_records WHERE key='baseline'"), 1);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM sqlite_schema WHERE name='budget_accounts'"), 0);
+}
+TEST(Budget, InRangeInconsistentBalancesRejectReservationAndSettlementAfterReopen) {
+    for (const auto mutation : {
+            "UPDATE budget_accounts SET reserved=0 WHERE scope=1",
+            "UPDATE budget_accounts SET reserved=0 WHERE scope=2 AND document='doc1'",
+            "UPDATE budget_accounts SET spent=1 WHERE scope=1",
+            "UPDATE budget_accounts SET spent=1 WHERE scope=2 AND document='doc1'",
+            "UPDATE budget_accounts SET reserved=0 WHERE scope=2 AND document='doc1';"
+            "UPDATE budget_accounts SET reserved=0 WHERE scope=1"}) {
+        BudgetFixture f;
+        const auto id = f.reserve("one").id;
+        f.service.settle(id, bu::Outcome::uncertain, "synthetic-outcome-proof");
+        { Raw raw(f.f.temp.path()); raw.exec(mutation); }
+        expect_error(ErrorCode::storage_failure, [&] { (void)f.reserve("two"); });
+        expect_error(ErrorCode::storage_failure, [&] { f.service.reconcile(id, bu::Outcome::success, "synthetic-outcome-proof"); });
+        Store reopened(f.f.temp.path());
+        bu::Service service(reopened, f.f.clock, f.authority, budget_config());
+        expect_error(ErrorCode::storage_failure, [&] { (void)service.reserve(f.f.action, "two", f.policy); });
+        expect_error(ErrorCode::storage_failure, [&] { service.reconcile(id, bu::Outcome::success, "synthetic-outcome-proof"); });
+        EXPECT_EQ(reopened.read_audit(id).size(), 2U);
+    }
+}
+TEST(Budget, HealthyLedgerCountsSuccessUncertainAndNoEffect) {
+    ApprovalFixture f;
+    Settlement authority;
+    bu::Service service(f.store, f.clock, authority, budget_config(5, 5));
+    const auto policy = budget_policy();
+    const auto a = service.reserve(f.action, "a", policy);
+    const auto b = service.reserve(f.action, "b", policy);
+    const auto c = service.reserve(f.action, "c", policy);
+    service.settle(a.id, bu::Outcome::success, "synthetic-outcome-proof");
+    service.settle(b.id, bu::Outcome::uncertain, "synthetic-outcome-proof");
+    service.settle(c.id, bu::Outcome::no_effect, "synthetic-outcome-proof");
+    for (const auto balance : {service.document_balance("doc1"), service.principal_balance({"local", "agent"})}) {
+        EXPECT_EQ(balance.spent, 1);
+        EXPECT_EQ(balance.reserved, 1);
+    }
+    service.reconcile(b.id, bu::Outcome::success, "synthetic-outcome-proof");
+    EXPECT_EQ(service.document_balance("doc1").spent, 2);
+    EXPECT_EQ(service.document_balance("doc1").reserved, 0);
+}
+TEST(Budget, SettlementCommitBusyRollsBackAndRequiresExplicitRetry) {
+    BudgetFixture f;
+    const auto id = f.reserve("one").id;
+    Raw reader(f.f.temp.path());
+    reader.exec("BEGIN; SELECT state FROM reservations");
+    expect_error(ErrorCode::commit_uncertain, [&] { f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof"); });
+    reader.exec("ROLLBACK");
+    EXPECT_EQ(raw_scalar(reader, "SELECT state FROM reservations"), 1);
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 1);
+    EXPECT_EQ(f.service.document_balance("doc1").spent, 0);
+    EXPECT_EQ(f.f.store.read_audit(id).size(), 1U);
+    f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof");
+    f.service.settle(id, bu::Outcome::success, "synthetic-outcome-proof");
+    EXPECT_EQ(f.f.store.read_audit(id).size(), 2U);
+    EXPECT_EQ(f.service.document_balance("doc1").spent, 1);
+}
+TEST(Budget, ReconciliationCommitBusyRetainsUncertainHold) {
+    BudgetFixture f;
+    const auto id = f.reserve("one").id;
+    f.service.settle(id, bu::Outcome::uncertain, "synthetic-outcome-proof");
+    Raw reader(f.f.temp.path());
+    reader.exec("BEGIN; SELECT state FROM reservations");
+    expect_error(ErrorCode::commit_uncertain, [&] { f.service.reconcile(id, bu::Outcome::no_effect, "synthetic-outcome-proof"); });
+    reader.exec("ROLLBACK");
+    EXPECT_EQ(raw_scalar(reader, "SELECT state FROM reservations"), 4);
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 1);
+    EXPECT_EQ(f.f.store.read_audit(id).size(), 2U);
+    f.service.reconcile(id, bu::Outcome::no_effect, "synthetic-outcome-proof");
+    f.service.reconcile(id, bu::Outcome::no_effect, "synthetic-outcome-proof");
+    EXPECT_EQ(f.service.document_balance("doc1").reserved, 0);
+    EXPECT_EQ(f.f.store.read_audit(id).size(), 3U);
+}
+void test_seal(sqlite3_context* ctx, int argc, sqlite3_value** values) {
+    if (argc != 7) { sqlite3_result_error(ctx, "arguments", -1); return; }
+    try {
+        std::string encoded;
+        auto field = [&](std::string_view value) {
+            const auto n = static_cast<std::uint32_t>(value.size());
+            for (int shift = 24; shift >= 0; shift -= 8)
+                encoded.push_back(static_cast<char>((n >> shift) & 255U));
+            encoded.append(value);
+        };
+        field("agentguard-reservation-v1");
+        for (int i = 0; i < 6; ++i) {
+            const auto* bytes = static_cast<const char*>(sqlite3_value_blob(values[i]));
+            const int size = sqlite3_value_bytes(values[i]);
+            if (!bytes || size <= 0) { sqlite3_result_error(ctx, "empty", -1); return; }
+            field({bytes, static_cast<std::size_t>(size)});
+        }
+        field(std::to_string(sqlite3_value_int64(values[6])));
+        std::array<unsigned char, 32> hash{};
+        unsigned int size = 0;
+        if (EVP_Digest(encoded.data(), encoded.size(), hash.data(), &size, EVP_sha256(), nullptr) != 1 || size != 32) {
+            sqlite3_result_error(ctx, "hash", -1); return;
+        }
+        sqlite3_result_blob(ctx, hash.data(), 32, SQLITE_TRANSIENT);
+    } catch (...) { sqlite3_result_error(ctx, "fixture", -1); }
+}
+TEST(Budget, FullValidLedgerMigratesIndexesAndValidatesAtCapacity) {
+    ApprovalFixture f;
+    Settlement authority;
+    const auto config = budget_config(10000, 10000);
+    bu::Service service(f.store, f.clock, authority, config);
+    const auto policy = budget_policy();
+    const auto original = service.reserve(f.action, "original", policy).id;
+    {
+        Raw raw(f.temp.path());
+        ASSERT_EQ(sqlite3_create_function_v2(raw.db, "test_seal", 7, SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+                                             nullptr, test_seal, nullptr, nullptr, nullptr), SQLITE_OK);
+        raw.exec("BEGIN;"
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<9999) "
+            "INSERT INTO approval_requests SELECT 'local','agent',printf('seed%d',x),digest,1 "
+            "FROM n CROSS JOIN (SELECT digest FROM reservations WHERE issuer='local' AND subject='agent' AND request_id='original');"
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<9999) "
+            "INSERT INTO reservations SELECT printf('%032x',x),'local','agent',printf('seed%d',x),digest,'doc1',1,1000,"
+            "test_seal(printf('%032x',x),'local','agent',printf('seed%d',x),digest,'doc1',1000) "
+            "FROM n CROSS JOIN (SELECT digest FROM reservations WHERE issuer='local' AND subject='agent' AND request_id='original');"
+            "INSERT INTO audit_events(correlation,kind,outcome,timestamp_ms) "
+            "SELECT id,5,9,1000 FROM reservations WHERE request_id LIKE 'seed%';"
+            "UPDATE budget_accounts SET reserved=10000 WHERE scope=1 AND subject='agent';"
+            "UPDATE budget_accounts SET reserved=10000 WHERE scope=2 AND document='doc1';"
+            "DROP INDEX reservation_principal; DROP INDEX reservation_document; PRAGMA user_version=3; COMMIT");
+    }
+    Store migrated(f.temp.path());
+    bu::Service again(migrated, f.clock, authority, config);
+    EXPECT_EQ(again.document_balance("doc1").reserved, 10000);
+    budget_error(bu::ErrorCode::exhausted, [&] { (void)again.reserve(f.action, "extra", policy); });
+    again.settle(original, bu::Outcome::success, "synthetic-outcome-proof");
+    EXPECT_EQ(again.principal_balance({"local", "agent"}).spent, 1);
+    EXPECT_EQ(again.document_balance("doc1").reserved, 9999);
+}
+TEST(Budget, MigrationRejectsEventsInvalidInTheirSourceVersion) {
+    for (int version : {1, 2}) {
+        Temporary temp;
+        {
+            Raw raw(temp.path());
+            create_v1(raw);
+            if (version == 2) {
+                { Store upgraded(temp.path()); }
+                downgrade_synthetic_v2(raw);
+            }
+            raw.exec("WITH RECURSIVE n(x) AS (SELECT 2 UNION ALL SELECT x+1 FROM n WHERE x<800) "
+                     "INSERT INTO audit_events SELECT x,'00112233445566778899aabbccddeeff',1,1,x FROM n;"
+                     "PRAGMA ignore_check_constraints=ON");
+            raw.exec(version == 1 ? "UPDATE audit_events SET kind=4,outcome=8 WHERE sequence=800"
+                                  : "UPDATE audit_events SET kind=5,outcome=9 WHERE sequence=800");
+        }
+        expect_error(ErrorCode::constraint, [&] { Store store(temp.path()); });
+        Raw raw(temp.path());
+        EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), version);
+        EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 800);
+        EXPECT_EQ(raw_scalar(raw, "SELECT kind FROM audit_events WHERE sequence=800"), version == 1 ? 4 : 5);
+        EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM sqlite_schema WHERE name='budget_accounts'"), 0);
+        EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM sqlite_schema WHERE name='audit_correlation'"), 1);
+    }
+}
+TEST(Budget, MigrationRejectsNonpositiveSequenceAndInvalidAuditFields) {
+    for (const auto mutation : {"UPDATE audit_events SET sequence=0",
+                                 "UPDATE audit_events SET timestamp_ms=0",
+                                 "UPDATE audit_events SET correlation='invalid'"}) {
+        Temporary temp;
+        { Raw raw(temp.path()); create_v1(raw); raw.exec("PRAGMA ignore_check_constraints=ON"); raw.exec(mutation); }
+        expect_error(ErrorCode::constraint, [&] { Store store(temp.path()); });
+        Raw raw(temp.path());
+        EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 1);
+        EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 1);
+    }
 }
 }  // namespace

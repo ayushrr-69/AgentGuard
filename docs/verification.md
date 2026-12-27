@@ -224,3 +224,20 @@ The hosted run is linked in the M3C review report.
 An initial Debug run failed one existing migration assertion that still
 expected schema v2. The assertion now checks v3 after the supported
 v1-to-v2-to-v3 migration. No test was removed.
+
+### M3C focused corrections
+
+| Finding | Evidence |
+| --- | --- |
+| F1 | `Budget.InRangeInconsistentBalancesRejectReservationAndSettlementAfterReopen`, `HealthyLedgerCountsSuccessUncertainAndNoEffect`, `FullValidLedgerMigratesIndexesAndValidatesAtCapacity` |
+| F2 | `Budget.MigrationRejectsEventsInvalidInTheirSourceVersion`, `MigrationRejectsNonpositiveSequenceAndInvalidAuditFields`, existing large v1 migration tests |
+| F3 | `Budget.SettlementCommitBusyRollsBackAndRequiresExplicitRetry`, `ReconciliationCommitBusyRetainsUncertainHold` |
+
+The contention tests hold an independent SQLite reader through commit,
+inspect the rolled-back state and audit, then explicitly retry.
+
+All 134 previous tests remain. The final Debug, ASan/UBSan and TSan
+local suites passed 141/141. Configure, build and CTest exited 0 for
+each profile. TSan used process-local `setarch -R`. Incompatible sanitizer
+configuration exited 1 as expected, and the synthetic budget demo exited 0.
+The hosted run is linked in the M3C correction report.

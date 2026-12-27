@@ -51,10 +51,17 @@ do not classify content, detect prompt injection or provide comprehensive
 DLP. Filesystem confinement remains the executor's responsibility.
 
 Schema v3 extends typed audit outcomes and adds configuration, accounts and
-reservations. The v1-to-v2 migration remains supported. The v2-to-v3
+reservations. Schema v4 adds principal and document ledger indexes.
+The v1-to-v2 migration remains supported. The v2-to-v3
 migration preserves existing records and sequence values in one immediate
 transaction, copying audit rows in bounded sequence batches under the
 existing page and progress limits. Failure rolls back the whole migration.
+Each copied audit row is validated against the source version, including
+its types, positive sequence and timestamp, correlation and event pair.
+The v3-to-v4 index migration is transactional. It checks the 10,000
+reservation cap before building indexes and uses a one-time finite
+1,000,000-VM-instruction progress budget per index. Ordinary statements
+retain their 100,000-instruction budget.
 The trusted private database, clock, policy publisher, authenticated
 principal and settlement authority remain deployment assumptions. No
 external effect is established by a reservation or settlement record.
@@ -99,3 +106,21 @@ Each final-unit test starts four contenders against one available unit,
 then four callers settle the winning reservation. The independent-store
 test uses two SQLite connections. A separate two-thread test races release
 against a new reservation. These exercise selected schedules.
+
+## Accounting validation
+
+Before reservation, settlement or a balance read, the service compares
+stored counters with the relevant principal and document ledger ranges.
+Confirmed success contributes to spent. RESERVED and UNCERTAIN contribute
+to reserved. Confirmed no-effect contributes neither. It also checks the
+reservation state, configured counterpart accounts, replay link and
+binding digest. Inconsistency fails closed without repairing records.
+
+The two indexes support keyset batches of 256 rows. Each affected range
+contains at most 10,000 reservations, so validation is linear in the
+relevant ledger size, with indexed replay lookups and SHA-256 checks per
+row. A busy principal or document can make a transaction substantially
+more expensive and hold the write lock longer. The full-capacity test
+exercises 10,000 valid reservations and index migration. The database
+remains trusted. These checks do not protect against an administrator
+rewriting the ledger and its hashes together.
