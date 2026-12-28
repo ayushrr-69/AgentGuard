@@ -14,6 +14,9 @@ budgets, dispatch intent and settlement into the Linux protected gateway.
 Hosted cross-UID verification passed for the reviewed configuration.
 See the [durable gateway guide](docs/m3-durable-gateway.md).
 See [M3 closure evidence](docs/verification.md#m3-closure) and [M3 plan](docs/m3-plan.md).
+M4A implements [model-independent orchestration](docs/m4-orchestration.md)
+using synthetic proposals. [M4 planning](docs/m4-plan.md) covers the future
+Ollama integration and demonstrations. M4B and M4C remain unstarted.
 
 ## Architecture
 
@@ -73,6 +76,9 @@ On Linux, run `filesystem_demo` from the build directory to exercise synthetic f
 
 Run `durable_demo` on Linux for the integrated synthetic workflow, including
 approval, replay, budget exhaustion and offline reconciliation.
+
+Run `orchestration_demo` as a non-root Linux user for synthetic model proposals
+through the protected gateway. It requires no model or API key.
 
 The [storage guide](docs/m3-storage.md) includes a synthetic persistence
 demonstration using a private temporary directory.

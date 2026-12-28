@@ -168,7 +168,7 @@ Debug, ASan/UBSan and TSan each passed 188/188 CTest tests, including the
 build and CTest each returned 0. Python AST validation, Bash syntax and
 PyYAML workflow parsing passed. No sudo, local account creation, privileged
 workflow dispatch or local provisioning was performed. Integrated cross-UID
-behavior and cleanup remain unverified pending authorized hosted execution.
+behavior and cleanup were unverified at the proposal checkpoint.
 
 ## Focused verifier corrections
 
@@ -189,7 +189,7 @@ behavior and cleanup remain unverified pending authorized hosted execution.
 
 Five additional unprivileged tests cover profile wrapping, sanitizer failure
 rejection, idle inventory changes, substituted durable evidence and rollback
-fingerprints. No cross-UID execution has been performed.
+fingerprints. The subsequent hosted cross-UID run is recorded below.
 
 ## M3 closure
 

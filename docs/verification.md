@@ -290,3 +290,14 @@ passed all three configurations. The reviewed logs establish identity and
 capability restrictions, selected direct-access denials, durable accounting,
 restart, journal protection and cleanup on disposable runners. These results
 do not establish general OS or network confinement.
+
+## M4A verification
+
+The nine `SyntheticOrchestration.*` tests use a same-UID protected socket
+and the durable gateway with synthetic documents. They cover successful
+operations, denial, approval, replay, budget, invalid proposals, credentials,
+uncertain execution and transport failure. See the
+[traceability table](m4-orchestration.md#test-traceability).
+The 188 baseline tests plus these nine passed locally in Debug, ASan/UBSan
+and TSan. The incompatible sanitizer configuration was rejected. These
+checks do not validate a real model or the future Ollama adapter.

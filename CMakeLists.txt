@@ -114,6 +114,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(agentguard_client PRIVATE agentguard_local nlohmann_json::nlohmann_json)
     set_target_properties(agentguard_client PROPERTIES CXX_EXTENSIONS OFF)
     agentguard_warnings(agentguard_client)
+    add_library(agentguard_orchestration STATIC src/orchestration/orchestration.cpp)
+    target_link_libraries(agentguard_orchestration PUBLIC agentguard_local
+        PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
+    set_target_properties(agentguard_orchestration PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(agentguard_orchestration)
+    add_executable(orchestration_demo examples/orchestration_demo.cpp)
+    target_link_libraries(orchestration_demo PRIVATE agentguard_orchestration agentguard_filesystem
+        nlohmann_json::nlohmann_json)
+    set_target_properties(orchestration_demo PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(orchestration_demo)
 endif()
 
 include(CTest)
@@ -173,6 +183,12 @@ if(BUILD_TESTING)
         set_target_properties(durable_tests PROPERTIES CXX_EXTENSIONS OFF)
         agentguard_warnings(durable_tests)
         gtest_discover_tests(durable_tests DISCOVERY_MODE PRE_TEST)
+        add_executable(orchestration_tests tests/orchestration_test.cpp)
+        target_link_libraries(orchestration_tests PRIVATE agentguard_orchestration agentguard_filesystem
+            nlohmann_json::nlohmann_json GTest::gtest_main Threads::Threads)
+        set_target_properties(orchestration_tests PROPERTIES CXX_EXTENSIONS OFF)
+        agentguard_warnings(orchestration_tests)
+        gtest_discover_tests(orchestration_tests DISCOVERY_MODE PRE_TEST)
         find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
         foreach(test_name IN ITEMS layout_and_permissions unexpected_manifest_entries
                 manifest_missing_lock_and_wrong_type unrecorded_journal_and_symlink_refused

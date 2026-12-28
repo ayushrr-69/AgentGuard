@@ -117,7 +117,8 @@ support concurrent calls. The server keeps its existing worker, connection
 and deadline bounds. Private local storage, trusted policy and clocks,
 protected credentials and a trusted reviewer/outcome authority remain
 deployment assumptions. UID separation is not a general-purpose sandbox.
-Historical cross-UID evidence does not verify this integrated server.
+The separate [M3 closure](verification.md#m3-closure) records the hosted
+cross-UID verification of this integrated server.
 
 ## Operational limits
 

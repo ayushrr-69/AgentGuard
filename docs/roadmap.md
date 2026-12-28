@@ -11,7 +11,7 @@ Each milestone depends on review and approval of the preceding milestone. Accept
 | M3B — approved | Human approval state, expiry, exact action binding and replay protection | Concurrent consumption and replay tests, stale policy rejection and exact binding. |
 | M3C — approved | Execution budgets and data controls | Atomic budget claims and data restriction tests. |
 | M3D — approved | Integration, failure handling and crash recovery | Pre-dispatch audit, claims, recovery and hosted cross-UID verification passed. |
-| M4A | Model-independent orchestration and strict tool-call validation | Synthetic proposals use the protected gateway and reject malformed or unauthorized requests. |
+| M4A — implemented, awaiting review | Model-independent orchestration and strict tool-call validation | Synthetic proposals use the protected gateway and reject malformed or unauthorized requests. |
 | M4B | Real Ollama integration and local model execution | Verify the actual API and runtime with owner-provided local resources. |
 | M4C | End-to-end demonstrations and adversarial model-generated requests | Record reproducible model runs and gateway outcomes with documented limits. |
 | M5 | MCP adapter for external clients | Compatible client requests pass through the same authentication and policy checks. |

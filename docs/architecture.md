@@ -83,3 +83,9 @@ M3 is independently approved. [Closure evidence](verification.md#m3-closure)
 records the reviewed commit and hosted UID boundary. An orchestration client
 may propose actions through the protected socket. The gateway retains all
 authorization and execution authority. See [M4 plan](m4-plan.md).
+
+## M4A orchestration
+
+The [M4A client](m4-orchestration.md) validates a single model proposal and
+uses the protected Unix socket. It has no executor reference. The gateway
+remains the authority for policy, approval, budgets and durable execution.

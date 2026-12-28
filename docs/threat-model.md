@@ -81,3 +81,16 @@ ancestor directories and the database from replacement. Admission audit
 writes are bounded and deduplicated; authenticated callers can still consume
 the finite admission capacity. Monitor capacity and plan trusted maintenance.
 Denied or pending decisions contain no plaintext credentials or payloads.
+
+## M4A proposal boundary
+
+Model text can contain instructions, forged identities or oversized JSON.
+The client accepts one bounded allowlisted proposal, generates its own
+request ID and forwards through the authenticated socket. Model output
+cannot supply credentials, approval references or policy. Rejected proposals
+do not reach the gateway. The host must isolate the credential-bearing client
+from the model and protect its process memory and socket configuration.
+Successful read content remains untrusted and may contain sensitive data.
+Literal configured credentials and socket paths are withheld from results,
+but this is not general data-loss prevention. The client cannot prevent an
+overbroad policy from allowing a harmful action.
