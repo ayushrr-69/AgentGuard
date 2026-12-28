@@ -26,6 +26,10 @@ Content is limited to 65536 bytes. The JSON parser validates UTF-8. The
 whole-input bound limits parser work and allocation; callbacks reject
 unexpected structure as it is encountered. No identity, policy, request ID,
 credential, approval or execution authority can be supplied by the model.
+After inserting the trusted ID, the client also checks the serialized gateway
+envelope against the 131072-byte gateway limit. JSON escaping and the ID can
+make this larger than the incoming proposal. An oversized envelope returns
+`invalid_proposal` before connecting.
 
 The host calls `begin_turn()` and then `execute(turn, proposal)`. The turn
 contains a host-generated random ID and can be used once, including after a
@@ -35,6 +39,14 @@ content only. Approval references, credentials, socket paths and internal
 configuration are withheld. Read content containing the configured credential
 or socket path is withheld as well. Other document content remains untrusted
 and may contain sensitive data, so deployments must apply their data policy.
+
+Each turn holds a lifetime-safe identity token belonging to its originating
+orchestrator. Another instance returns `turn_owner_mismatch` before transport
+and leaves the original turn available to its owner. The token remains unique
+while any turn retains it, even after the originating instance is destroyed.
+Concurrent calls on the same owned turn compete for one atomic use. At most
+one proceeds, and the others return `turn_used`. The host must keep the
+orchestrator and turn alive until all calls finish.
 
 No automatic approval, retry, budget extension or reconciliation occurs.
 An unknown result requires trusted investigation through the M3D procedure.
@@ -61,6 +73,14 @@ service. Temporary data is removed on normal exit.
 | UTF-8 and content bounds | `SyntheticOrchestration.EnforcesContentAndEncodingBounds` |
 | Gateway authentication | `SyntheticOrchestration.GatewayRejectsUnrecognizedCredential` |
 | Transport failure consumes the turn | `SyntheticOrchestration.TransportFailureConsumesTurn` |
+| Final envelope boundary and rejected-turn consumption | `SyntheticOrchestration.ChecksFinalEnvelopeAtGatewayBoundary` |
+| Rejection before connection | `SyntheticOrchestration.OversizedEnvelopeRejectedBeforeConnection` |
+| Instance and lifetime binding | `SyntheticOrchestration.RejectsForeignTurnsWithoutUsingEitherCredential`, `SyntheticOrchestration.TurnIdentitySurvivesOwnerDestruction` |
+| Concurrent single use | `SyntheticOrchestration.ConcurrentTurnHasOneDispatch` |
+| Literal socket path withheld | `SyntheticOrchestration.ReadResultWithholdsSocketPath` |
 
 These tests use synthetic model responses and a same-UID fixture. They do not
 verify a real model, Ollama compatibility or cross-UID deployment of this client.
+The literal credential and socket-path checks do not provide comprehensive
+data-loss prevention. The demonstration checks its expected outcomes and exits
+nonzero on a mismatch.

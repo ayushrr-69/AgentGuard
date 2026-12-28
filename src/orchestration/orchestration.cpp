@@ -118,12 +118,14 @@ std::string_view to_string(Outcome o) noexcept {
     case Outcome::internal_failure: return "internal_failure";
     case Outcome::budget_rejected: return "budget_rejected";
     case Outcome::replay_rejected: return "replay_rejected";
+    case Outcome::turn_owner_mismatch: return "turn_owner_mismatch";
     }
     return "outcome_unknown";
 }
 
 Orchestrator::Orchestrator(std::string socket_path, uid_t server_uid, std::string credential)
-    : socket_path_(std::move(socket_path)), server_uid_(server_uid), credential_(std::move(credential)) {
+    : socket_path_(std::move(socket_path)), server_uid_(server_uid),
+      identity_(std::make_shared<const Turn::Identity>()), credential_(std::move(credential)) {
     if (socket_path_.empty() || socket_path_.front() != '/' || socket_path_.find('\0') != socket_path_.npos ||
         server_uid_ == 0 || credential_.size() != gateway::credential_bytes ||
         !std::all_of(credential_.begin(), credential_.end(), [](char c) {
@@ -134,13 +136,16 @@ Orchestrator::Orchestrator(std::string socket_path, uid_t server_uid, std::strin
     }
 }
 Orchestrator::~Orchestrator() { OPENSSL_cleanse(credential_.data(), credential_.size()); }
-Turn Orchestrator::begin_turn() const { return Turn(new_id()); }
+Turn Orchestrator::begin_turn() const { return Turn(identity_, new_id()); }
 Result Orchestrator::execute(Turn& turn, std::string_view model_output) const {
+    if (turn.owner_ != identity_) return {Outcome::turn_owner_mismatch, {}};
     if (turn.used_.exchange(true)) return {Outcome::turn_used, {}};
     auto proposal = parse(model_output);
     if (proposal.value.is_null()) return {proposal.error, {}};
     proposal.value["request_id"] = turn.id_;
-    const auto response = local::call_protected(socket_path_, server_uid_, credential_, proposal.value.dump());
+    const auto envelope = proposal.value.dump();
+    if (envelope.size() > gateway::max_request_bytes) return {Outcome::invalid_proposal, {}};
+    const auto response = local::call_protected(socket_path_, server_uid_, credential_, envelope);
     if (response.error == local::Error::outcome_unknown) return {Outcome::outcome_unknown, {}};
     if (response.error != local::Error::none) return {Outcome::transport_unavailable, {}};
     const auto outcome = map(response.outcome);

@@ -3,6 +3,7 @@
 #include "agentguard/local_transport.hpp"
 
 #include <atomic>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -14,7 +15,7 @@ enum class Outcome {
     invalid_proposal, unsupported_tool, turn_used, transport_unavailable,
     outcome_unknown, authentication_rejected, request_invalid, tool_unsupported,
     policy_denied, approval_required, execution_succeeded, execution_failed_no_effect,
-    execution_uncertain, internal_failure, budget_rejected, replay_rejected
+    execution_uncertain, internal_failure, budget_rejected, replay_rejected, turn_owner_mismatch
 };
 
 // Only successful reads carry content. Gateway approval references and internal
@@ -33,7 +34,10 @@ public:
     [[nodiscard]] std::string_view request_id() const noexcept { return id_; }
 private:
     friend class Orchestrator;
-    explicit Turn(std::string id) : id_(std::move(id)) {}
+    struct Identity {};
+    Turn(std::shared_ptr<const Identity> owner, std::string id)
+        : owner_(std::move(owner)), id_(std::move(id)) {}
+    const std::shared_ptr<const Identity> owner_;
     const std::string id_;
     std::atomic_bool used_{false};
 };
@@ -51,6 +55,7 @@ public:
 private:
     const std::string socket_path_;
     const uid_t server_uid_;
+    const std::shared_ptr<const Turn::Identity> identity_;
     std::string credential_;
 };
 

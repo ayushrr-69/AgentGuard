@@ -301,3 +301,10 @@ uncertain execution and transport failure. See the
 The 188 baseline tests plus these nine passed locally in Debug, ASan/UBSan
 and TSan. The incompatible sanitizer configuration was rejected. These
 checks do not validate a real model or the future Ollama adapter.
+
+### M4A focused corrections
+
+Six additional synthetic tests cover final serialized envelope bounds,
+pre-connection rejection, instance and lifetime binding, concurrent single
+use and literal socket-path withholding. The original 197 tests remain.
+The demonstration now checks each expected outcome and fails on a mismatch.
