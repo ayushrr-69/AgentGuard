@@ -174,6 +174,13 @@ if(BUILD_TESTING)
         agentguard_warnings(durable_tests)
         gtest_discover_tests(durable_tests DISCOVERY_MODE PRE_TEST)
         find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+        foreach(test_name IN ITEMS layout_and_permissions unexpected_manifest_entries
+                manifest_missing_lock_and_wrong_type unrecorded_journal_and_symlink_refused
+                hardlink_refused request_contract interrupted_cleanup_never_mutates)
+            add_test(NAME M3DProvisioning.${test_name}
+                COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/m3d_provisioning_test.py
+                    M3DProvisioning.test_${test_name})
+        endforeach()
         foreach(test_name IN ITEMS valid_start_restart missing_configuration invalid_location invalid_existing_migration
                 invalid_limits invalid_entries exclusive_start legacy_rejected)
             add_test(NAME OperationalServer.${test_name}

@@ -1,67 +1,172 @@
-# M3D cross-UID proposal for separate static review
+# M3D cross-UID verification proposal
 
-This is a design proposal only. The approved M2C scripts and privileged
-workflow are unchanged. No privileged workflow has been dispatched for M3D.
-The historical fixture cannot start the M3D server with its old configuration.
+This is a static review candidate based on approved operational commit
+`e9362eed9b6c50fad86abb2fd1d85d5f104763ad` (database schema v5).
+The M2C workflow and scripts remain unchanged. No privileged M3D verification
+has been run. M4 remains unstarted.
 
-## Proposed changes
+## Approval and trust boundaries
 
-1. In a separately reviewed revision of `m2c_setup.py`, add a server-owned
-   0700 native directory for the SQLite database and record its creation in
-   the root-owned manifest. Keep the database separate from documents,
-   credentials and socket directories. Supply an absolute database path
-   within it and the exact immutable budget configuration in the 0600
-   server-owned configuration file. Use the existing synthetic principals and
-   document IDs. Do not give client or peer identities access to the database.
-2. Update `m2c_verify.py` client invocations for the required request ID
-   argument. Use distinct deterministic IDs for independent actions, and reuse
-   the same ID for replay checks. Retain the protected root-owned stolen-token
-   fixture and check the mismatched UID/principal rejection. Verify denied
-   document bytes and the private directory permissions from the appropriate
-   identities. Add a legacy-version rejection check and missing-config
-   startup failure check. Do not pass credentials in arguments.
-3. Preserve staging, hash approval, isolated Python, absolute commands,
-   capability dropping, no-new-privileges, sanitizer settings and environment
-   approval. Build as a non-root user. Do not execute project binaries as root.
-4. Extend manifest-based cleanup to recognize only the newly provisioned
-   directory and its expected database, lock and SQLite journal files.
-   Stop and verify all test processes first. Use descriptor-relative,
-   no-follow operations and validate ownership, type, link count and names.
-   Refuse unexpected entries or ambiguous provenance. Account deletion must
-   retain the existing identity checks. Preserve ambiguous resources for
-   manual inspection. SQLite may leave a rollback journal after interruption.
-5. Review the exact proposed code, new source hashes, manifest version and
-   cleanup recovery paths independently. Update reviewed SHA validation and
-   workflow inputs only after approval. Request explicit environment
-   authorization before any hosted privileged execution.
+The new workflow is manual only. It requires the named repository, the
+master ref, a full reviewed SHA equal to the workflow SHA, and an explicit
+authorization input. It uses the existing protected `m2c-privileged`
+environment. The owner must configure required reviewers and restrict deployment
+to master before any future run. Review and merge are separate decisions.
+The candidate branch cannot run this workflow. Do not dispatch it until the
+exact master commit and environment have been independently authorized.
 
-## Example non-secret configuration additions
+The job has contents-read permission and uses a pinned checkout action without
+persisted credentials. Each matrix job uses a disposable Ubuntu 22.04 runner,
+builds as its non-root runner user in native Linux storage, and runs the
+complete suite before provisioning. The sanitizer environment is allowlisted.
+TSan uses process-local `setarch -R` only. No global settings are changed.
 
-Use the provisioner's actual protected native base path in place of the
-illustrative path below.
+The runner computes script hashes from Git objects at the reviewed SHA. The
+root bootstrap hashes the bounded stage bytes before compiling them. The stage
+copies only hash-matching helpers to a new root-owned 0700 directory under
+`/run`. A separate isolated root launcher checks staged helper and entrypoint
+hashes and protected path metadata before executing them. System Python and
+its standard library, system utilities, GitHub's runner and the reviewed
+workflow are trusted. Source scripts on the checkout are never imported or
+executed as root directly. A compromised runner or an authorized malicious
+reviewed commit is outside this boundary.
 
-```json
-{
-  "database_path": "/var/lib/agentguard-m2c/ledger/ledger.db",
-  "budget": {
-    "principals": [
-      {"issuer": "local", "subject": "agent", "limit": 100},
-      {"issuer": "local", "subject": "peer", "limit": 100}
-    ],
-    "documents": [
-      {"id": "public", "limit": 100},
-      {"id": "restricted", "limit": 100},
-      {"id": "reviewed", "limit": 100},
-      {"id": "peer", "limit": 100}
-    ],
-    "permitted_documents": ["public", "restricted", "reviewed", "peer"]
-  }
-}
-```
+Executable hashes are computed from the non-root build for that profile,
+passed to provisioning and checked on opened source descriptors and on copied
+bytes. The native build directory is restricted to the documented runner
+locations; ownership, path components and file metadata are checked. Installed
+files are root-owned 0555 and their hashes are rechecked before verification.
+These hashes establish artifact identity within the job. They do not prove
+that an executable is safe or independently attest the compiler or build.
+No project binary is executed as root. Credential generation, server, client,
+and SQLite inspection run after privilege dropping.
 
-Confirm issuer and subject against the existing provisioned policy when
-implementing the proposal. No approval or settlement authority is exposed by
-the operational server. Full approval and reconciliation cross-UID testing
-would need a separately reviewed trusted host mechanism. Same-UID synthetic
-tests do not establish cross-UID isolation. UID separation alone does not
-confine network access, syscalls or all filesystem access.
+## Proposed command sequence
+
+The authoritative literal commands, inline bootstrap and launcher are in
+`scripts/m3d_hosted.sh` and `.github/workflows/m3d-isolation.yml`.
+The following describes the proposed sequence; it is not authorization to run it.
+
+1. Check the dispatch inputs, repository, ref, exact SHA and clean tracked
+   checkout. Configure and build with CMake as the runner. Invoke the absolute
+   CTest executable under the clean environment for each profile.
+2. Obtain SHA-256 values for the four Python files from
+   `git show REVIEWED_SHA:scripts/FILE`. Hash the built server and client.
+3. Pipe the stage source to
+   `/usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B -c BOOTSTRAP`
+   with the reviewed stage and helper hashes. The bootstrap checks the stage
+   hash before execution. The stage creates `/run/agentguard-m3d-review-XXXXXXXX`
+   and verifies each copied helper. No checkout Python is imported by root.
+4. Use the same sanitized sudo and isolated Python launcher to verify the
+   staged hashes, then invoke `m3d_setup.py provision --build BUILD --profile
+   PROFILE --owner UID --server-sha SHA --client-sha SHA`.
+5. Invoke the verified `m3d_verify.py --profile PROFILE` the same way.
+   Helpers use `/usr/bin/setpriv` with explicit UID, GID, group list,
+   capability drops and no-new-privileges. The isolated child checks its
+   actual credentials and capability sets before executing its target.
+6. On completed provisioning, the exit trap invokes verified
+   `m3d_setup.py cleanup`, checks account/group and runtime absence, then
+   invokes verified `m3d_stage.py --remove-stage STAGE`. A cleanup refusal
+   fails the job and preserves the remaining state. Incomplete provisioning
+   also preserves state for inspection.
+
+Privileged system commands used by setup are absolute
+`/usr/sbin/useradd`, `/usr/sbin/userdel` and, if needed,
+`/usr/sbin/groupdel`. Account creation uses system accounts, private groups,
+no home, `/usr/sbin/nologin`, a locked password and a unique manifest tag.
+Only the peer receives the client group as a supplementary group.
+Existing accounts or groups cause refusal. No sudoers, firewall, service,
+kernel, Windows-mounted file or global ASLR changes are proposed.
+
+## Runtime and manifest
+
+The native runtime root is `/var/lib/agentguard-m2c`, created exclusively.
+The root-owned 0600 `manifest.json` records version 2, phase, pending intent,
+account IDs, unique tag, root identity, artifact hashes, profile and resource
+metadata (device, inode, UID, GID, mode and type). Its updates use an
+exclusive temporary file, fsync, rename and directory fsync. A ready manifest
+must match the fixed resource layout and account identities.
+
+| Path under runtime root | Owner and group | Mode |
+| --- | --- | --- |
+| root | root:root | 0755 |
+| bin | root:root | 0755 |
+| bin/agentguard_server, bin/agentguard_client | root:root | 0555 |
+| server, documents, ledger | server:server | 0700 |
+| server/config.json, server/invalid.json | server:server | 0600 |
+| documents/{public,restricted,reviewed,peer}.txt | server:server | 0600 |
+| ledger/ledger.db, ledger/ledger.db.gateway-lock | server:server | 0600 |
+| client, peer | respective identity:private group | 0700 |
+| client/credential, peer/credential | respective identity:private group | 0600 |
+| socket | server:client | 2750 |
+| socket/gateway.sock while running | server:client | 0660 |
+| fixture | root:root | 0711 |
+| fixture/stolen | root:client | 0440 |
+
+The two empty ledger files are created and recorded before server startup.
+SQLite initializes the database in place, and the server locks the existing
+ownership file. A rollback journal may exist only during a transaction.
+The verification holds a synthetic transaction as the server identity to
+check denial of access to a real journal, then rolls it back. The protected
+fixture contains the actual peer credential, readable by the client group
+and protected against replacement. Credentials travel through a pipe and
+restricted files, never command arguments or logs. All documents and
+credentials are synthetic.
+
+## Isolation acceptance checklist
+
+The proposed verifier checks the following. These checks remain unexecuted
+across UIDs until an authorized hosted run.
+
+- Distinct non-root UIDs and private primary GIDs, exact supplementary groups,
+  locked noninteractive accounts, zero effective/permitted/inheritable/
+  ambient/bounding capabilities and no-new-privileges.
+- Both callers receive EACCES or EPERM for direct document, configuration,
+  other credential, executable, socket and ledger operations. The live journal
+  must exist with expected metadata before its access-denial check.
+- Wire v2 authorized read and write, exact persisted document bytes, explicit
+  denial and approval-required response with a bounded opaque reference.
+- A valid peer credential works for the peer and is rejected for the client
+  because the kernel UID does not match its principal. Cross-principal
+  policy denial and traversal rejection do not dispatch.
+- Independent peer operations, replay rejection, budget exhaustion and
+  persistence across restart. A bounded read-only SQLite inspection as the
+  server identity checks dispatch, reservation, approval, budget and audit
+  counts. No database dump is emitted.
+- Legacy wire rejection and failure to start with missing or invalid
+  configuration. The server is stopped before cleanup.
+
+The server has deny-only approval and settlement authorities. This proposal
+does not verify a human approval or reconciliation operation across UIDs.
+Those paths remain covered by synthetic in-process tests. UID separation is
+not a general sandbox and does not provide complete network, syscall or
+filesystem confinement.
+
+## Cleanup and interruption
+
+Cleanup requires a ready manifest, matching account and group identities, no
+remaining processes for the synthetic UIDs, and an exact inventory of
+recognized entries. It checks type, ownership, mode, inode and device, and
+requires regular files to have one link. It opens directories without following
+symlinks, freezes recorded user-owned directories, rechecks the inventory,
+then removes individual recorded files and empty directories. Account deletion
+is gated by the recorded identity, tag, locked password and group checks.
+There is no recursive deletion.
+
+A journal remaining after failure, an unexpected entry, a changed inode,
+an interrupted manifest update, a running process or an ambiguous account
+causes refusal. Provisioning and account creation are not transactional.
+The manifest records intent and completion incrementally; a crash between an
+operation and its manifest update can leave ambiguous resources. Preserve
+the stage, manifest and runtime for manual inspection on the disposable runner.
+Do not rerun cleanup or delete unknown entries by hand as an automatic
+recovery step. The hosted runner is disposable.
+
+## Nonprivileged verification
+
+Debug, ASan/UBSan and TSan each passed 183/183 CTest tests, including the
+176 baseline tests and seven new synthetic provisioning tests. Configure,
+build and CTest each returned 0. Python AST validation, Bash syntax and
+PyYAML workflow parsing passed. No sudo, local account creation, privileged
+workflow dispatch or local provisioning was performed. Integrated cross-UID
+behavior and cleanup remain unverified pending authorized hosted execution.
