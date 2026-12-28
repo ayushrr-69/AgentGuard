@@ -14,9 +14,9 @@ trusted directory and a `budget` object with `principals` (issuer, subject,
 limit), `documents` (id, limit) and `permitted_documents` (IDs) arrays.
 The server refuses missing configuration. It has no reviewer or settlement
 endpoint. The historical M2C provisioning fixture supplies the earlier
-configuration and cannot verify this server unchanged. Updating the
-privileged provisioning procedure requires separate static review and
-owner authorization before hosted cross-UID verification.
+configuration and cannot verify this server unchanged. The separate M3D
+procedure passed hosted verification as recorded in [M3 closure](verification.md#m3-closure).
+UID separation does not provide general OS or network confinement.
 
 The client accepts socket path, credential file, expected server UID, read
 or write, document ID, request ID and an optional approval ID. Write content

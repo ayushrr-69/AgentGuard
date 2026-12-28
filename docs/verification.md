@@ -14,7 +14,7 @@
 The crash test signals only its own child at synchronized checkpoints and
 checks SIGKILL, file contents, durable state, replay and budget holds.
 Historical M2C cross-UID evidence applies to the earlier server only.
-Integrated cross-UID verification remains pending separate privileged review.
+Separate M3D hosted evidence is recorded in [M3 closure](#m3-closure).
 
 Local non-root Ubuntu 22.04 WSL verification used the existing native
 `/home/ayush/agentguard-build/{debug,asan,tsan}` directories. All three
@@ -35,8 +35,8 @@ for the execution boundary. Hosted results are recorded in the review report.
 | Decision audit | `DurableAudit.*` |
 | Operational server lifecycle | `OperationalServer.valid_start_restart`, `legacy_rejected` |
 
-These server tests use one non-root UID. Cross-UID isolation remains pending
-separate authorization and provisioning review.
+These server tests use one non-root UID. Separate hosted cross-UID evidence
+appears in [M3 closure](#m3-closure).
 
 ## Deterministic security tests
 
@@ -279,3 +279,14 @@ local suites passed 141/141. Configure, build and CTest exited 0 for
 each profile. TSan used process-local `setarch -R`. Incompatible sanitizer
 configuration exited 1 as expected, and the synthetic budget demo exited 0.
 The hosted run is linked in the M3C correction report.
+
+## M3 closure
+
+Independent review approved [f287e19930c09d74e1471eb939131dd21c9b4b36](https://github.com/ayushrr-69/AgentGuard/commit/f287e19930c09d74e1471eb939131dd21c9b4b36).
+[Ordinary CI run 17](https://github.com/ayushrr-69/AgentGuard/actions/runs/52238072249)
+passed 188/188 in Debug, ASan/UBSan and TSan, including incompatible
+sanitizer rejection. [Hosted isolation run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52238931246)
+passed all three configurations. The reviewed logs establish identity and
+capability restrictions, selected direct-access denials, durable accounting,
+restart, journal protection and cleanup on disposable runners. These results
+do not establish general OS or network confinement.

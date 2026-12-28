@@ -9,11 +9,11 @@ Linux filesystem executor, and M2C the local transport with verified cross-UID
 isolation on disposable hosted runners. This boundary is not a general-purpose
 sandbox. M3A provides a standalone SQLite storage and audit foundation.
 M3B provides approved standalone durable approvals and replay protection.
-M3C is approved. M3D integrates durable authorization, approvals, budgets,
-dispatch intent and settlement into the Linux protected gateway. M3D awaits
-independent review. Integrated cross-UID verification remains pending.
+M3C and M3D are approved. M3D integrates durable authorization, approvals,
+budgets, dispatch intent and settlement into the Linux protected gateway.
+Hosted cross-UID verification passed for the reviewed configuration.
 See the [durable gateway guide](docs/m3-durable-gateway.md).
-See [M2 verification](docs/verification.md#m2c-closure) and [M3 plan](docs/m3-plan.md).
+See [M3 closure evidence](docs/verification.md#m3-closure) and [M3 plan](docs/m3-plan.md).
 
 ## Architecture
 

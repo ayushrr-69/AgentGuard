@@ -70,7 +70,9 @@ The protected server requires a confirmed durable claim and intent before
 calling the restricted executor. A crash can leave the filesystem effect
 unknown. Offline reconciliation requires trusted evidence and exclusive
 ownership. The database, lock, policy, host code and filesystem directories
-must remain trusted. Cross-UID verification of the changed server is pending.
+must remain trusted. Hosted cross-UID verification passed for the reviewed
+M3D configuration. Deployment-specific permissions and alternate routes still
+require independent validation.
 UID separation does not provide general operating-system confinement.
 
 Operational startup validates private native database placement and acquires

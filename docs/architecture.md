@@ -76,3 +76,10 @@ filesystem effects cannot be committed atomically with SQLite. Dispatch
 preserves the validated arguments and uses the restricted executor.
 
 See [policy semantics](policy-semantics.md), [contracts](contracts.md) and the [threat model](threat-model.md).
+
+## M3 closure and orchestration
+
+M3 is independently approved. [Closure evidence](verification.md#m3-closure)
+records the reviewed commit and hosted UID boundary. An orchestration client
+may propose actions through the protected socket. The gateway retains all
+authorization and execution authority. See [M4 plan](m4-plan.md).

@@ -109,3 +109,9 @@ Uncertain results retain the hold until a trusted reviewer reconciles it.
 The transaction claims the request ID, consumes any approval and records
 the reservation and audit together. See [budgets](m3-budgets.md) for the
 synthetic demonstration and limits of this standalone component.
+
+## M3 closure
+
+The [M3 closure](verification.md#m3-closure) records the approved commit and
+hosted checks. Separate Linux identities demonstrated denial of direct access
+to provisioned resources. They do not isolate all files or network access.

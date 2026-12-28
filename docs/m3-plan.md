@@ -1,7 +1,7 @@
 # M3 staged plan
 
 M2 is approved. M3A supplies standalone durable state and audit primitives.
-M3B and M3C are approved. M3D is implemented and awaits independent review.
+M3B, M3C and M3D are approved. See [M3 closure](verification.md#m3-closure).
 See [durable approvals](m3-approvals.md)
 and [durable budgets](m3-budgets.md).
 
@@ -19,5 +19,4 @@ reservations and typed audit events. The M3D gateway fails closed before
 dispatch if required storage fails. It preserves the exact validated action and never retries an
 uncertain non-idempotent operation automatically. M3A alone implements no
 approval consumption, budget enforcement or gateway dispatch integration.
-M3D provides the [integrated boundary](m3-durable-gateway.md). M4 remains
-unstarted.
+M3D provides the [integrated boundary](m3-durable-gateway.md).

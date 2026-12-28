@@ -1,9 +1,8 @@
 # M3D cross-UID verification proposal
 
-This is a static review candidate based on approved operational commit
+This proposal was based on approved operational commit
 `e9362eed9b6c50fad86abb2fd1d85d5f104763ad` (database schema v5).
-The M2C workflow and scripts remain unchanged. No privileged M3D verification
-has been run. M4 remains unstarted.
+The M2C workflow and scripts remain unchanged. The hosted M3D result is recorded above.
 
 ## Approval and trust boundaries
 
@@ -191,3 +190,12 @@ behavior and cleanup remain unverified pending authorized hosted execution.
 Five additional unprivileged tests cover profile wrapping, sanitizer failure
 rejection, idle inventory changes, substituted durable evidence and rollback
 fingerprints. No cross-UID execution has been performed.
+
+## M3 closure
+
+Independent review approved [f287e19930c09d74e1471eb939131dd21c9b4b36](https://github.com/ayushrr-69/AgentGuard/commit/f287e19930c09d74e1471eb939131dd21c9b4b36).
+[Hosted isolation run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52238931246)
+passed Debug, ASan/UBSan and TSan, each with 188/188 tests and successful
+cross-UID verification and cleanup. [Ordinary CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/52238072249)
+also passed. The procedure above is a historical proposal. Hosted results
+cover the tested permissions and runner configuration, not universal deployment guarantees.
