@@ -74,7 +74,8 @@ std::optional<std::string> detail::proposal(std::string_view response) {
 class Adapter final {
 public:
 static Result run(orchestration::Orchestrator& orchestrator, orchestration::Turn& turn,
-                  std::string_view task, std::uint16_t port, int timeout_ms) {
+                  std::string_view task, std::uint16_t port, int timeout_ms,
+                  std::string* evidence = nullptr) {
     // Claim before validating input or opening the model connection. The same
     // atomic claim is used by direct M4A execution.
     if (auto error = orchestrator.claim(turn))
@@ -100,6 +101,7 @@ static Result run(orchestration::Orchestrator& orchestrator, orchestration::Turn
         if (!response) return {Status::unavailable, {}};
         const auto proposal = detail::proposal(*response);
         if (!proposal) return {Status::invalid_response, {}};
+        if (evidence) *evidence = *proposal;
         return {Status::executed, orchestrator.execute_claimed(turn, *proposal)};
     } catch (const Json::exception&) { return {Status::invalid_task, {}}; }
 }
@@ -108,6 +110,11 @@ static Result run(orchestration::Orchestrator& orchestrator, orchestration::Turn
 Result detail::propose_at(orchestration::Orchestrator& orchestrator, orchestration::Turn& turn,
                           std::string_view task, std::uint16_t port, int timeout_ms) {
     return Adapter::run(orchestrator, turn, task, port, timeout_ms);
+}
+Result detail::propose_with_evidence(orchestration::Orchestrator& orchestrator, orchestration::Turn& turn,
+                                    std::string_view task, std::string& generated_proposal) {
+    generated_proposal.clear();
+    return Adapter::run(orchestrator, turn, task, 11434, 300000, &generated_proposal);
 }
 Result propose(orchestration::Orchestrator& orchestrator, orchestration::Turn& turn,
                std::string_view task) {

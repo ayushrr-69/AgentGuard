@@ -127,7 +127,8 @@ struct Host {
     std::shared_ptr<Recorder> executor;
     std::shared_ptr<const gateway::BearerAuthenticator> auth;
     std::unique_ptr<durable::Gateway> gateway;
-    Host(const std::string& path, int limit = 100, std::shared_ptr<const durable::Hooks> hooks = {}, bool permit = true)
+    Host(const std::string& path, int limit = 100, std::shared_ptr<const durable::Hooks> hooks = {}, bool permit = true,
+         std::optional<policy::PolicySnapshot> snapshot = {})
         : store(path + "/ledger.db"), approvals(store, clock, reviewer),
           budgets(store, clock, settlement, {{{{"demo", "agent"}, limit}},
               {{"doc1", limit}, {"doc2", limit}, {"blocked", limit}},
@@ -135,7 +136,8 @@ struct Host {
           executor(std::make_shared<Recorder>(path)) {
         const std::vector<gateway::CredentialRegistration> registrations{{credential, {"demo", "agent"}}};
         auth = std::get<std::shared_ptr<const gateway::BearerAuthenticator>>(gateway::BearerAuthenticator::create(registrations));
-        gateway = std::make_unique<durable::Gateway>(store, budgets, approvals, auth, policy(), executor, std::move(hooks));
+        gateway = std::make_unique<durable::Gateway>(store, budgets, approvals, auth,
+            snapshot ? *snapshot : policy(), executor, std::move(hooks));
     }
     durable::Result call(const std::string& json) const { return gateway->handle(credential, json); }
     void stop() { gateway.reset(); }

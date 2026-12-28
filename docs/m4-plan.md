@@ -3,7 +3,8 @@
 M3, M4A and M4B are approved. M4A provides a model-independent client of the
 protected gateway. M4B environment preflight is documented in
 [M4B preflight](m4b-preflight.md). The [M4B adapter](m4b-ollama.md) is approved.
-M4C covers the real-model demonstration suite.
+M4C covers the [real-model demonstration suite](m4c-demonstration.md) and awaits
+independent review. M5 remains unstarted.
 
 | Stage | Scope and dependencies | Acceptance and owner action |
 | --- | --- | --- |

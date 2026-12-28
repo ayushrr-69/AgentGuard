@@ -14,11 +14,10 @@ budgets, dispatch intent and settlement into the Linux protected gateway.
 Hosted cross-UID verification passed for the reviewed configuration.
 See the [durable gateway guide](docs/m3-durable-gateway.md).
 See [M3 closure evidence](docs/verification.md#m3-closure) and [M3 plan](docs/m3-plan.md).
-M4A is approved for [model-independent orchestration](docs/m4-orchestration.md)
-using synthetic proposals. [M4 planning](docs/m4-plan.md) covers the future
-Ollama integration and demonstrations. [M4B preflight](docs/m4b-preflight.md)
-records environment findings and the owner authorization checkpoint.
-The [M4B adapter](docs/m4b-ollama.md) awaits independent review. M4C remains unstarted.
+M4A and M4B are approved. [Model-independent orchestration](docs/m4-orchestration.md)
+and the [Ollama adapter](docs/m4b-ollama.md) use the protected gateway.
+[M4C demonstrations](docs/m4c-demonstration.md) await independent review.
+The recorded model run exercised 7/11 intended attempts. M5 remains unstarted.
 
 ## Architecture
 

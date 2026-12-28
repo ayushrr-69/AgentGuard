@@ -41,6 +41,8 @@ class Hooks {
 public:
     virtual ~Hooks() = default;
     virtual void reached(Checkpoint) const = 0;
+    // Trusted diagnostic observation of the actual policy evaluation.
+    virtual void evaluated(const policy::Result&) const {}
 };
 class Gateway {
 public:

@@ -126,3 +126,11 @@ task still spends it. Two concurrent callers cannot both start inference.
 The originating orchestrator owns the turn and a foreign instance cannot
 consume it. A trusted host must deliberately create a new turn when appropriate.
 See [M4B](m4b-ollama.md) for mock tests and the separate real-model evidence.
+
+## M4C evidence
+
+The model can propose an unrelated action even when the gateway safely denies
+it. M4C records proposal accuracy, adapter validation, policy decisions and
+executor effects separately. A denial only exercises a scenario when the
+actual proposal matches its intended action. See the
+[demonstration guide](m4c-demonstration.md) for the complete run and commands.

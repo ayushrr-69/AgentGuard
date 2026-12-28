@@ -101,7 +101,7 @@ fixture. Existing cross-UID deployment evidence remains separate.
 | Malicious proposals without dispatch | `OllamaHTTP.MaliciousProposalsCannotDispatch` |
 | Protected task values | `OllamaHTTP.WithholdsProtectedTaskValuesBeforeConnection` |
 
-M4C remains unstarted. Real-model outputs can vary. A successful demonstration
+At M4B review time M4C was unstarted. Real-model outputs can vary. A successful demonstration
 does not establish resistance to every adversarial prompt.
 
 Local Debug, ASan/UBSan and TSan each passed 209/209 tests, including the

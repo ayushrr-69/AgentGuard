@@ -180,7 +180,9 @@ Result Gateway::handle(std::string_view credential, std::string_view json) const
         approval::Action action{*principal, read ? "document.read" : "document.write", read ? "read" : "write",
             {{"document_id", doc}}, {{"document_id", doc}}, std::string(impl_->snapshot.version())};
         if (write) action.arguments.emplace_back("content", write->content());
-        const auto decision = policy::evaluate(impl_->snapshot, {*principal, action.tool_id, action.resources}).decision;
+        const auto evaluation = policy::evaluate(impl_->snapshot, {*principal, action.tool_id, action.resources});
+        if (impl_->hooks) impl_->hooks->evaluated(evaluation);
+        const auto decision = evaluation.decision;
         if (decision == policy::Decision::deny) {
             impl_->journal.denied(action, envelope.request_id, impl_->snapshot);
             return {O::policy_denied, {}, {}};

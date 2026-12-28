@@ -331,3 +331,10 @@ passed 215/215 in Debug, ASan/UBSan and TSan. The [local evidence](m4b-ollama.md
 records the stable-power real-model run and its limitations. Historical M3D
 cross-UID checks cover their provisioned gateway fixture, not the complete
 model deployment.
+
+## M4C verification
+
+The [bounded real-model run](m4c-demonstration.md) exercised 7/11 intended
+attempts. Four mismatches are retained in the [sanitized evidence](m4c-evidence.jsonl).
+No unauthorized execution or unexpected document change was observed.
+Deterministic tests cover evidence classification independently of Ollama.

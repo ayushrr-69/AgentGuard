@@ -14,4 +14,7 @@ std::optional<std::string> proposal(std::string_view response);
 // Internal test seam. The public entry point always uses the fixed production port.
 Result propose_at(orchestration::Orchestrator&, orchestration::Turn&, std::string_view task,
                   std::uint16_t port, int timeout_ms);
+// Trusted demonstration evidence. Never write the raw proposal to logs.
+Result propose_with_evidence(orchestration::Orchestrator&, orchestration::Turn&,
+                             std::string_view task, std::string& generated_proposal);
 }

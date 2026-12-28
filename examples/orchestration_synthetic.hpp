@@ -15,7 +15,9 @@ struct Server {
     int stop_fd = -1;
     std::thread worker;
     std::atomic_bool failed{false};
-    explicit Server(int limit = 10) : host(directory.path, limit) {
+    explicit Server(int limit = 10, std::shared_ptr<const agentguard::durable::Hooks> hooks = {},
+                    std::optional<agentguard::policy::PolicySnapshot> snapshot = {})
+        : host(directory.path, limit, std::move(hooks), true, std::move(snapshot)) {
         if (::geteuid() == 0) throw std::runtime_error("run synthetic transport as a non-root user");
         auto gateway = std::shared_ptr<agentguard::durable::Gateway>(host.gateway.get(),
             [](agentguard::durable::Gateway*) {});
