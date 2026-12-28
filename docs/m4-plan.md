@@ -1,9 +1,9 @@
 # M4 staged plan
 
-M3 and M4A are approved. M4A provides a model-independent client of the
+M3, M4A and M4B are approved. M4A provides a model-independent client of the
 protected gateway. M4B environment preflight is documented in
-[M4B preflight](m4b-preflight.md). The [M4B adapter](m4b-ollama.md) awaits
-independent review. M4C remains unstarted.
+[M4B preflight](m4b-preflight.md). The [M4B adapter](m4b-ollama.md) is approved.
+M4C covers the real-model demonstration suite.
 
 | Stage | Scope and dependencies | Acceptance and owner action |
 | --- | --- | --- |

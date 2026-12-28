@@ -89,3 +89,11 @@ authorization and execution authority. See [M4 plan](m4-plan.md).
 The [M4A client](m4-orchestration.md) validates a single model proposal and
 uses the protected Unix socket. It has no executor reference. The gateway
 remains the authority for policy, approval, budgets and durable execution.
+
+## M4B closure
+
+The approved [Ollama adapter](m4b-ollama.md) sends bounded requests to a fixed
+loopback endpoint and shares the M4A atomic turn claim. Model output remains
+untrusted. The protected gateway retains execution authority. The real-model
+evidence uses a same-UID synthetic fixture and does not establish cross-UID
+isolation of the complete model deployment. See [closure evidence](verification.md#m4b-closure).

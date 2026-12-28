@@ -322,3 +322,12 @@ compatibility or real-model behavior.
 The [M4B evidence](m4b-ollama.md) records the local real-model demonstration
 and runtime provenance. Debug, ASan/UBSan and TSan each passed 209/209
 local tests. Ordinary CI uses mock HTTP only.
+
+## M4B closure
+
+Independent review approved [8c19c50bc26e77db86aa7c61f2e216a09e7ff886](https://github.com/ayushrr-69/AgentGuard/commit/8c19c50bc26e77db86aa7c61f2e216a09e7ff886).
+[Hosted CI run 52260900377](https://github.com/ayushrr-69/AgentGuard/actions/runs/52260900377)
+passed 215/215 in Debug, ASan/UBSan and TSan. The [local evidence](m4b-ollama.md)
+records the stable-power real-model run and its limitations. Historical M3D
+cross-UID checks cover their provisioned gateway fixture, not the complete
+model deployment.

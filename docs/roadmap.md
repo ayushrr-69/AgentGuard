@@ -12,7 +12,7 @@ Each milestone depends on review and approval of the preceding milestone. Accept
 | M3C — approved | Execution budgets and data controls | Atomic budget claims and data restriction tests. |
 | M3D — approved | Integration, failure handling and crash recovery | Pre-dispatch audit, claims, recovery and hosted cross-UID verification passed. |
 | M4A — approved | Model-independent orchestration and strict tool-call validation | Synthetic proposals use the protected gateway and reject malformed or unauthorized requests. See [approval evidence](verification.md#m4a-closure). |
-| M4B — implemented, awaiting review | Real Ollama integration and local model execution | Verify the actual API and runtime with owner-provided local resources. See [M4B evidence](m4b-ollama.md). |
+| M4B — approved | Real Ollama integration and local model execution | Actual API, GPU offload and focused adapter verification passed. See [closure evidence](verification.md#m4b-closure). |
 | M4C | End-to-end demonstrations and adversarial model-generated requests | Record reproducible model runs and gateway outcomes with documented limits. |
 | M5 | MCP adapter for external clients | Compatible client requests pass through the same authentication and policy checks. |
 | M6 | React dashboard, policy editing, approvals and synthetic testing lab | Authorized users can operate the interface; unauthorized changes and approvals are rejected. |
