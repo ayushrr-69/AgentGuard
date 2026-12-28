@@ -164,9 +164,30 @@ recovery step. The hosted runner is disposable.
 
 ## Nonprivileged verification
 
-Debug, ASan/UBSan and TSan each passed 183/183 CTest tests, including the
-176 baseline tests and seven new synthetic provisioning tests. Configure,
+Debug, ASan/UBSan and TSan each passed 188/188 CTest tests, including the
+176 baseline tests and twelve synthetic provisioning tests. Configure,
 build and CTest each returned 0. Python AST validation, Bash syntax and
 PyYAML workflow parsing passed. No sudo, local account creation, privileged
 workflow dispatch or local provisioning was performed. Integrated cross-UID
 behavior and cleanup remain unverified pending authorized hosted execution.
+
+## Focused verifier corrections
+
+- F1 routes invalid and missing configuration launches through the same profile
+  wrapper as other project executables. The exact exit code, empty stdout and
+  expected stderr are required. A complete idle inventory and server-UID ledger
+  fingerprint detect changes to the preprovisioned files or unexpected entries.
+- F2 checks metadata before attempting separate read-only and write-only
+  accesses to the lock and live journal. Both identities also attempt removal
+  and replacement using a synthetic probe in their own directory. Document
+  rename denial is checked alongside the existing isolation tests.
+- F3 reads bounded, read-only SQLite results as the server identity. It checks
+  exact accounts, request IDs, reservations, claims, pending approval and audit
+  correlations. The journal rollback must preserve the ledger fingerprint and
+  durable clock. A valid v1 read uses the real synthetic credential inside the
+  client process, requires the explicit unsupported-version response and leaves
+  the ledger and documents unchanged.
+
+Five additional unprivileged tests cover profile wrapping, sanitizer failure
+rejection, idle inventory changes, substituted durable evidence and rollback
+fingerprints. No cross-UID execution has been performed.

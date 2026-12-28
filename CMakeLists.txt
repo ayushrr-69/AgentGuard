@@ -176,7 +176,9 @@ if(BUILD_TESTING)
         find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
         foreach(test_name IN ITEMS layout_and_permissions unexpected_manifest_entries
                 manifest_missing_lock_and_wrong_type unrecorded_journal_and_symlink_refused
-                hardlink_refused request_contract interrupted_cleanup_never_mutates)
+                hardlink_refused request_contract interrupted_cleanup_never_mutates
+                startup_profile_wrapper startup_rejection_distinguishes_sanitizers idle_inventory_detects_changes
+                exact_ledger_evidence_rejects_substitution fingerprint_detects_clock_and_rollback)
             add_test(NAME M3DProvisioning.${test_name}
                 COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/m3d_provisioning_test.py
                     M3DProvisioning.test_${test_name})
