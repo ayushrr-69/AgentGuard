@@ -308,3 +308,11 @@ Six additional synthetic tests cover final serialized envelope bounds,
 pre-connection rejection, instance and lifetime binding, concurrent single
 use and literal socket-path withholding. The original 197 tests remain.
 The demonstration now checks each expected outcome and fails on a mismatch.
+
+## M4A closure
+
+Independent review approved [b3b3c4e63d38cff1b5d9c417adba7079d25d4950](https://github.com/ayushrr-69/AgentGuard/commit/b3b3c4e63d38cff1b5d9c417adba7079d25d4950).
+[Hosted CI run 52243642743](https://github.com/ayushrr-69/AgentGuard/actions/runs/52243642743)
+passed 203/203 tests in each of Debug, ASan/UBSan and TSan. These tests use
+synthetic proposals and the protected gateway. They do not establish Ollama
+compatibility or real-model behavior.

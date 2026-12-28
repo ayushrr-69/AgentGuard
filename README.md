@@ -14,9 +14,11 @@ budgets, dispatch intent and settlement into the Linux protected gateway.
 Hosted cross-UID verification passed for the reviewed configuration.
 See the [durable gateway guide](docs/m3-durable-gateway.md).
 See [M3 closure evidence](docs/verification.md#m3-closure) and [M3 plan](docs/m3-plan.md).
-M4A implements [model-independent orchestration](docs/m4-orchestration.md)
+M4A is approved for [model-independent orchestration](docs/m4-orchestration.md)
 using synthetic proposals. [M4 planning](docs/m4-plan.md) covers the future
-Ollama integration and demonstrations. M4B and M4C remain unstarted.
+Ollama integration and demonstrations. [M4B preflight](docs/m4b-preflight.md)
+records environment findings and the owner authorization checkpoint.
+M4B implementation and M4C remain unstarted.
 
 ## Architecture
 

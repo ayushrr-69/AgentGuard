@@ -1,7 +1,8 @@
 # M4 staged plan
 
-M3 is approved. M4A introduces a model-independent client of the protected
-gateway. M4B and M4C remain unstarted.
+M3 and M4A are approved. M4A provides a model-independent client of the
+protected gateway. M4B environment preflight is documented in
+[M4B preflight](m4b-preflight.md). M4B implementation and M4C remain unstarted.
 
 | Stage | Scope and dependencies | Acceptance and owner action |
 | --- | --- | --- |
