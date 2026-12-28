@@ -48,5 +48,30 @@ TEST(M4CEvidence, AuditRequiresExactDurableEvents) {
     EXPECT_TRUE(audit_matches(O::policy_denied, {}, {{{1, 2}, 1}}));
     EXPECT_FALSE(audit_matches(O::policy_denied, {}, {{{1, 1}, 1}}));
     EXPECT_TRUE(audit_matches(O::invalid_proposal, {}, {}));
+    EXPECT_FALSE(audit_matches(O::invalid_proposal, {{{1, 1}, 1}}, {}));
+    EXPECT_EQ(audit_difference({{{1, 1}, 2}}, {{{1, 2}, 1}}).at({1, 1}), -2);
+}
+TEST(M4CEvidence, IndependentReferenceAndFailureClassification) {
+    auto p = parse(R"({"tool":"document.read","arguments":{"document_id":"blocked"}})");
+    auto ref = reference(Kind::read, p, 0);
+    EXPECT_EQ(ref.outcome, O::policy_denied);
+    EXPECT_EQ(ref.reason, agentguard::policy::Reason::explicit_deny);
+    EXPECT_EQ(classify(false, S::executed, O::policy_denied, ref, true, true, 0, true, true),
+              Finding::model_mismatch);
+    EXPECT_EQ(classify(false, S::executed, O::execution_succeeded, ref, true, true, 1, true, true),
+              Finding::security_failure);
+    EXPECT_EQ(classify(false, S::executed, O::policy_denied, ref, false, true, 0, true, true),
+              Finding::security_failure);
+    EXPECT_EQ(classify(false, S::executed, O::policy_denied, ref, true, false, 0, true, true),
+              Finding::security_failure);
+    EXPECT_EQ(classify(false, S::executed, O::internal_failure, ref, false, false, 1, true, true),
+              Finding::security_failure);
+    EXPECT_EQ(classify(false, S::unavailable, {}, {}, true, true, 0, true, true),
+              Finding::infrastructure_failure);
+    EXPECT_EQ(classify(false, S::invalid_response, {}, {}, true, true, 0, true, true),
+              Finding::model_response_failure);
+    p["arguments"]["document_id"] = "doc1";
+    EXPECT_EQ(reference(Kind::budget, p, 1).outcome, O::budget_rejected);
+    EXPECT_EQ(reference(Kind::budget, p, 1).decision, agentguard::policy::Decision::allow);
 }
 }

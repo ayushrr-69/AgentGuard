@@ -338,3 +338,6 @@ The [bounded real-model run](m4c-demonstration.md) exercised 7/11 intended
 attempts. Four mismatches are retained in the [sanitized evidence](m4c-evidence.jsonl).
 No unauthorized execution or unexpected document change was observed.
 Deterministic tests cover evidence classification independently of Ollama.
+The [focused evidence correction](m4c-demonstration.md#evidence-and-classification)
+preserves the original archive and derives a separately validated report.
+The `M4CReport.Validation` CTest checks the report validator without inference.

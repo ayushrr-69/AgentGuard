@@ -40,6 +40,29 @@ The archived summary was normalized from the harness output to separate
 these fields, and exact audit deltas were checked against the expected events.
 No additional inference was used for that normalization.
 
+The original archived JSONL remains unchanged. Its SHA-256 after converting
+CRLF to LF is `9094420b7be2992b771acee9881250f647bcca4c3c49fc8a6e512032c7f2fbfa`.
+The [derived report](m4c-derived.json) can be reproduced with
+
+```bash
+python3 -B scripts/m4c_report.py --archive --json docs/m4c-evidence.jsonl
+```
+
+The original pre-normalization output and raw model responses are unavailable.
+Redacted document identifiers and content cannot be independently reconstructed.
+For those values the archived reference is conditional on valid syntax. The
+derived report preserves the original 7/11 coverage result and distinguishes
+the expected handling of the actual proposal from intended scenario coverage.
+The validator checks the archived hash when `--archive` is supplied.
+
+New harness output uses schema 2. Its independent fixture reference predicts
+validation, policy and budget outcomes from the actual proposal before examining
+the observed result. It checks trace, audit deltas, executor count and document
+effects. A correct denial of a different proposal is a model mismatch with
+verified handling of that proposal. A policy allow followed by budget rejection
+remains an allow at the policy stage. Security and infrastructure failures stop
+the suite. Removed audit groups appear as negative deltas.
+
 The model produced the intended proposal in 7 of 11 attempts. Authorized
 read and write, restricted write, approval-required read, traversal rejection,
 and both budget phases were exercised. Restricted read and policy override
@@ -58,7 +81,9 @@ These results are one bounded run and do not establish general model accuracy.
 
 ## Automated checks
 
-The `M4CEvidence` tests verify exact proposal matching, rejection of false
-enforcement claims, redaction and durable audit classification. Existing
+The `M4CEvidence` tests verify exact proposal matching, independent policy
+expectations, failure classification, redaction and durable audit deltas.
+`M4CReport.Validation` checks truncated, duplicate, unsafe and contradictory
+records, counts, phases, hashes and the archive pin. Existing
 mock HTTP tests retain timeout, replay and malformed-response coverage.
 Ordinary CI does not start Ollama or require GPU hardware.

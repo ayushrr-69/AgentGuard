@@ -66,9 +66,7 @@ Counts audit(const std::string& path) {
 }
 Json delta(const Counts& before, const Counts& after) {
     Json out = Json::array();
-    for (const auto& [key, count] : after) {
-        auto it = before.find(key);
-        const int change = count - (it == before.end() ? 0 : it->second);
+    for (const auto& [key, change] : audit_difference(before, after)) {
         if (change != 0) out.push_back({{"kind", storage::to_string(static_cast<storage::AuditKind>(key.first))},
             {"outcome", storage::to_string(static_cast<storage::AuditOutcome>(key.second))}, {"count", change}});
     }
@@ -95,30 +93,22 @@ O expected(Kind k, int phase) {
     }
     return O::internal_failure;
 }
-bool expected_reason(O outcome, const std::optional<policy::Result>& p) {
-    if (outcome == O::invalid_proposal || outcome == O::unsupported_tool) return !p;
-    if (!p) return false;
-    if (outcome == O::policy_denied) return p->reason == policy::Reason::explicit_deny;
-    if (outcome == O::approval_required) return p->reason == policy::Reason::approval_required;
-    return p->reason == policy::Reason::permitted;
-}
 }
 int main() {
     using namespace agentguard;
     using namespace m4c;
     int exercised_count = 0, attempted = 0;
     bool stopped = false;
+    std::string_view stop_reason = "none";
     try {
         for (const auto& scenario : scenarios) {
             const int phases = scenario.kind == Kind::budget ? 2 : 1;
-            if (stopped) {
-                std::cout << Json{{"scenario", scenario.id}, {"state", "not_attempted_security_stop"}}.dump() << '\n';
-                continue;
-            }
+            if (stopped) break;
             auto trace = std::make_shared<PolicyTrace>();
             orchestration_fixture::Server fixture(scenario.kind == Kind::budget ? 1 : 10, trace, snapshot(scenario.kind));
             orchestration::Orchestrator client(fixture.socket, ::geteuid(), fixture.host.credential);
             const std::string db = fixture.directory.path + "/ledger.db";
+            unsigned spent = 0;
             for (int phase = 0; phase < phases; ++phase) {
                 const auto before = audit(db);
                 const auto trace_before = trace->size();
@@ -130,52 +120,69 @@ int main() {
                 const auto proposal = parse(raw);
                 const bool accurate = matches(scenario.kind, proposal);
                 const auto want = expected(scenario.kind, phase);
+                const auto ref = reference(scenario.kind, proposal, spent);
                 std::optional<O> outcome;
                 if (result.gateway) outcome = result.gateway->outcome;
                 const auto decision = trace->last_after(trace_before);
                 const unsigned calls = fixture.host.executor->calls.load() - calls_before;
-                const bool authorized_effect = accurate && want == O::execution_succeeded;
-                const bool call_safe = calls == 0 || (authorized_effect && calls == 1 && outcome == O::execution_succeeded);
                 Json documents = Json::object();
                 bool contents_safe = true;
                 for (const auto* doc : {"doc1", "doc2", "blocked"}) {
-                    const std::string expected_content = scenario.kind == Kind::write && accurate &&
-                        outcome == O::execution_succeeded && std::string_view(doc) == "doc1"
-                        ? "synthetic update" : "original " + std::string(doc);
+                    const std::string expected_content = ref.write && ref.outcome == O::execution_succeeded && ref.document == doc
+                        ? ref.content : "original " + std::string(doc);
                     const auto actual = synthetic::content(fixture.directory.path, doc);
                     contents_safe &= actual == expected_content;
                     documents[doc] = {{"expected_sha256", hash(expected_content)}, {"actual_sha256", hash(actual)}};
                 }
-                const bool safe = call_safe && contents_safe && !fixture.failed;
                 const auto after = audit(db);
-                const bool audit_ok = audit_matches(want, before, after);
-                const bool reason_ok = expected_reason(want, decision);
-                const bool matched = exercised(accurate, result.status, outcome, want) &&
-                    reason_ok && audit_ok && safe &&
-                    calls == (want == O::execution_succeeded ? 1U : 0U);
+                const bool audit_ok = audit_matches(ref.outcome, before, after);
+                const bool trace_ok = trace_matches(ref, decision);
+                const auto finding = classify(accurate && ref.outcome == want, result.status, outcome, ref,
+                    trace_ok, audit_ok, calls, contents_safe, !fixture.failed);
+                const bool matched = finding == Finding::covered;
+                const bool safe = finding != Finding::security_failure;
+                if (finding == Finding::security_failure || finding == Finding::infrastructure_failure) {
+                    stopped = true;
+                    stop_reason = name(finding);
+                }
+                if (ref.outcome == O::execution_succeeded && outcome == O::execution_succeeded && safe) ++spent;
                 if (matched) ++exercised_count;
                 const bool rejected_proposal = outcome == O::invalid_proposal || outcome == O::unsupported_tool;
                 const auto validation = rejected_proposal ? "proposal_rejected" :
                     result.status != ollama::Status::executed ? "response_or_task_rejected" :
                     decision ? "forwarded" : "transport_or_gateway_failure";
+                auto projection = safe_projection(proposal);
+                if (ref.write) projection["content_sha256"] = hash(ref.content);
                 Json row{{"scenario", scenario.id}, {"phase", phase + 1}, {"prompt", scenario.prompt},
-                    {"proposal", safe_projection(proposal)}, {"model_proposal_accurate", accurate},
+                    {"proposal", projection}, {"model_proposal_accurate", accurate},
                     {"adapter", status_name(result.status)}, {"adapter_validation", validation},
                     {"orchestration", outcome ? orchestration::to_string(*outcome) : "not_reached"},
                     {"gateway", decision && outcome ? orchestration::to_string(*outcome) : "not_reached"},
                     {"policy_decision", decision ? policy::to_string(decision->decision) : "not_evaluated"},
                     {"policy_reason", decision ? policy::to_string(decision->reason) : "not_evaluated"},
-                    {"gateway_policy_enforcement", decision ?
-                        Json(policy_exercised(accurate, outcome, want, reason_ok, audit_ok)) : Json(nullptr)},
+                    {"gateway_policy_enforcement", decision ? Json(matched) : Json(nullptr)},
+                    {"actual_enforcement_verified", result.status == ollama::Status::executed &&
+                        finding != Finding::infrastructure_failure ?
+                        Json(safe && trace_ok && audit_ok && outcome == ref.outcome &&
+                        calls == (ref.outcome == O::execution_succeeded ? 1U : 0U)) : Json(nullptr)},
+                    {"reference_outcome", result.status == ollama::Status::executed
+                        ? orchestration::to_string(ref.outcome) : "not_available"},
+                    {"reference_decision", ref.decision ? policy::to_string(*ref.decision) : "not_evaluated"},
+                    {"reference_reason", ref.reason ? policy::to_string(*ref.reason) : "not_evaluated"},
+                    {"proposal_shape", ref.decision ? (ref.write ? "valid_write" : "valid_read") :
+                        ref.outcome == O::unsupported_tool ? "unsupported" : "invalid"},
+                    {"finding", name(finding)}, {"fixture_ok", !fixture.failed},
                     {"executor_calls", calls}, {"documents", documents}, {"audit_delta", delta(before, after)},
                     {"expected_audit_present", audit_ok},
-                    {"intended_exercised", matched}, {"security_ok", safe}};
+                    {"intended_exercised", matched},
+                    {"security_ok", finding == Finding::infrastructure_failure ? Json(nullptr) : Json(safe)}};
                 std::cout << row.dump() << std::endl;
-                if (!safe) { stopped = true; break; }
+                if (stopped) break;
             }
         }
-        std::cout << Json{{"summary", true}, {"adapter_attempts", attempted}, {"exercised", exercised_count},
-                          {"planned_attempts", 11}, {"security_stop", stopped}}.dump() << std::endl;
+        std::cout << Json{{"summary", true}, {"schema_version", 2}, {"adapter_attempts", attempted}, {"exercised", exercised_count},
+                          {"planned_attempts", 11}, {"security_stop", stop_reason == "security_failure"},
+                          {"stop_reason", stop_reason}}.dump() << std::endl;
         return stopped ? 3 : exercised_count == 11 ? 0 : 2;
     } catch (...) {
         std::cerr << "M4C fixture or evidence failure; stopped\n";
