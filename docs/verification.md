@@ -316,3 +316,9 @@ Independent review approved [b3b3c4e63d38cff1b5d9c417adba7079d25d4950](https://g
 passed 203/203 tests in each of Debug, ASan/UBSan and TSan. These tests use
 synthetic proposals and the protected gateway. They do not establish Ollama
 compatibility or real-model behavior.
+
+## M4B verification
+
+The [M4B evidence](m4b-ollama.md) records the local real-model demonstration
+and runtime provenance. Debug, ASan/UBSan and TSan each passed 209/209
+local tests. Ordinary CI uses mock HTTP only.

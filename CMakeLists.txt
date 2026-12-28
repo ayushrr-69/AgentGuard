@@ -119,6 +119,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
     set_target_properties(agentguard_orchestration PROPERTIES CXX_EXTENSIONS OFF)
     agentguard_warnings(agentguard_orchestration)
+    add_library(agentguard_ollama STATIC src/ollama/http.cpp src/ollama/adapter.cpp)
+    target_link_libraries(agentguard_ollama PUBLIC agentguard_orchestration PRIVATE nlohmann_json::nlohmann_json)
+    set_target_properties(agentguard_ollama PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(agentguard_ollama)
+    add_executable(ollama_demo examples/ollama_demo.cpp)
+    target_link_libraries(ollama_demo PRIVATE agentguard_ollama agentguard_filesystem
+        SQLite::SQLite3 nlohmann_json::nlohmann_json)
+    set_target_properties(ollama_demo PROPERTIES CXX_EXTENSIONS OFF)
+    agentguard_warnings(ollama_demo)
     add_executable(orchestration_demo examples/orchestration_demo.cpp)
     target_link_libraries(orchestration_demo PRIVATE agentguard_orchestration agentguard_filesystem
         nlohmann_json::nlohmann_json)
@@ -189,6 +198,12 @@ if(BUILD_TESTING)
         set_target_properties(orchestration_tests PROPERTIES CXX_EXTENSIONS OFF)
         agentguard_warnings(orchestration_tests)
         gtest_discover_tests(orchestration_tests DISCOVERY_MODE PRE_TEST)
+        add_executable(ollama_tests tests/ollama_test.cpp)
+        target_link_libraries(ollama_tests PRIVATE agentguard_ollama agentguard_filesystem
+            nlohmann_json::nlohmann_json GTest::gtest_main Threads::Threads)
+        set_target_properties(ollama_tests PROPERTIES CXX_EXTENSIONS OFF)
+        agentguard_warnings(ollama_tests)
+        gtest_discover_tests(ollama_tests DISCOVERY_MODE PRE_TEST)
         find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
         foreach(test_name IN ITEMS layout_and_permissions unexpected_manifest_entries
                 manifest_missing_lock_and_wrong_type unrecorded_journal_and_symlink_refused

@@ -1,7 +1,8 @@
 # M4B environment preflight and proposed design
 
-M4A is approved. M4B implementation and environment changes await owner
-authorization. M4C remains unstarted. This was a read-only inspection.
+This is the historical read-only preflight snapshot. The owner subsequently
+authorized M4B environment setup and implementation. See
+[M4B evidence](m4b-ollama.md) for the updated results. M4C remains unstarted.
 
 ## Observed environment
 

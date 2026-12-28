@@ -51,6 +51,8 @@ public:
     Orchestrator(const Orchestrator&) = delete;
     Orchestrator& operator=(const Orchestrator&) = delete;
     [[nodiscard]] Turn begin_turn() const;
+    // Trusted host checks model-visible text for literal protected values.
+    [[nodiscard]] bool model_text_safe(const Turn&, std::string_view) const noexcept;
     [[nodiscard]] Result execute(Turn&, std::string_view model_output) const;
 private:
     const std::string socket_path_;

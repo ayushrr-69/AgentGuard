@@ -137,6 +137,11 @@ Orchestrator::Orchestrator(std::string socket_path, uid_t server_uid, std::strin
 }
 Orchestrator::~Orchestrator() { OPENSSL_cleanse(credential_.data(), credential_.size()); }
 Turn Orchestrator::begin_turn() const { return Turn(identity_, new_id()); }
+bool Orchestrator::model_text_safe(const Turn& turn, std::string_view text) const noexcept {
+    return turn.owner_ == identity_ && !turn.used_.load() &&
+        text.find(credential_) == text.npos && text.find(socket_path_) == text.npos &&
+        text.find(turn.id_) == text.npos;
+}
 Result Orchestrator::execute(Turn& turn, std::string_view model_output) const {
     if (turn.owner_ != identity_) return {Outcome::turn_owner_mismatch, {}};
     if (turn.used_.exchange(true)) return {Outcome::turn_used, {}};

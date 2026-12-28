@@ -18,7 +18,7 @@ M4A is approved for [model-independent orchestration](docs/m4-orchestration.md)
 using synthetic proposals. [M4 planning](docs/m4-plan.md) covers the future
 Ollama integration and demonstrations. [M4B preflight](docs/m4b-preflight.md)
 records environment findings and the owner authorization checkpoint.
-M4B implementation and M4C remain unstarted.
+The [M4B adapter](docs/m4b-ollama.md) awaits independent review. M4C remains unstarted.
 
 ## Architecture
 
