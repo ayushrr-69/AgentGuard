@@ -24,6 +24,8 @@ struct Configuration {
     std::vector<DocumentLimit> documents;
     std::vector<std::string> permitted_documents;
 };
+// Validate trusted configuration without opening or modifying a database.
+void validate_configuration(Configuration);
 enum class Outcome { success = 2, no_effect = 3, uncertain = 4 };
 struct Balance { std::int64_t limit, spent, reserved; };
 struct Reservation { std::string id; std::string intent; };
@@ -62,6 +64,7 @@ public:
     [[nodiscard]] Balance document_balance(std::string_view);
 private:
     friend class agentguard::durable::Journal;
+    void validate_admission(const approval::Action&, const policy::PolicySnapshot&);
     [[nodiscard]] Reservation reserve_impl(const approval::Action&, std::string_view,
         const policy::PolicySnapshot&, std::string_view, bool, const std::function<void()>&);
     void finish(std::string_view, Outcome, std::string_view, bool,

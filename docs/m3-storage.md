@@ -1,5 +1,11 @@
 # M3A storage and audit foundation
 
+Operational M3D hosts acquire `durable::DatabaseOwner` before opening the
+store. It validates private native placement and existing files and holds
+the exclusive lock through gateway or recovery ownership. Standalone
+storage callers retain the original API. See
+[M3D initialization and audit limits](m3-durable-gateway.md).
+
 The standalone `agentguard_storage` library stores bounded state and
 structured audit events in a trusted local SQLite database. The gateway
 does not call it. This milestone supplies a transaction primitive for

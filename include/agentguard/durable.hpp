@@ -7,6 +7,23 @@
 
 namespace agentguard::durable {
 class Journal;
+// Acquire before opening Store in an operational host. Keep alive until all
+// gateway/recovery work and database connections have stopped.
+class DatabaseOwner {
+public:
+    explicit DatabaseOwner(const std::string& absolute_path);
+    ~DatabaseOwner();
+    DatabaseOwner(const DatabaseOwner&) = delete;
+    DatabaseOwner& operator=(const DatabaseOwner&) = delete;
+    [[nodiscard]] const std::string& path() const noexcept;
+private:
+    friend class Gateway;
+    friend class Recovery;
+    void attach(const std::string&);
+    void detach() noexcept;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 enum class State : int { pending = 1, success = 2, no_effect = 3, uncertain = 4 };
 struct Status {
     std::string intent, reservation, request_id;
@@ -29,7 +46,8 @@ class Gateway {
 public:
     Gateway(storage::Store&, budget::Service&, approval::Service&,
             std::shared_ptr<const gateway::Authenticator>, policy::PolicySnapshot,
-            std::shared_ptr<gateway::DocumentExecutor>, std::shared_ptr<const Hooks> = {});
+            std::shared_ptr<gateway::DocumentExecutor>, std::shared_ptr<const Hooks> = {},
+            std::shared_ptr<DatabaseOwner> = {});
     ~Gateway();
     Gateway(const Gateway&) = delete;
     Gateway& operator=(const Gateway&) = delete;
@@ -43,7 +61,7 @@ private:
 // Exclusive offline owner. Opening fails while a gateway owns the database.
 class Recovery {
 public:
-    Recovery(storage::Store&, budget::Service&);
+    Recovery(storage::Store&, budget::Service&, std::shared_ptr<DatabaseOwner> = {});
     ~Recovery();
     Recovery(const Recovery&) = delete;
     Recovery& operator=(const Recovery&) = delete;

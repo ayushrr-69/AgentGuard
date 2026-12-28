@@ -1,5 +1,39 @@
 # M3D durable gateway design
 
+## Operational preflight and decision admission
+
+The server validates the full configuration, including exact integer budget
+limits, before acquiring database ownership. The database directory must be
+private, native and owned by the server. Its ancestors must be trusted and
+must not be symlinks. The database, lock and any existing SQLite sidecars
+must be regular single-link server-owned 0600 files. The database directory
+must be separate from documents, socket paths and the configuration file
+containing credentials. The process uses a 0077 umask.
+
+`DatabaseOwner` acquires the exclusive lock before creating or opening the
+database. The host then opens the store, initializes services and attaches
+the owner to the gateway. Keep the owner alive until all connections close.
+An owner can attach to only one gateway or offline recovery session at a
+time. The standalone store API remains available to trusted hosts, which
+must arrange the same ordering for operational use. Recovery hosts should
+acquire the owner before opening their store.
+
+After authentication and strict parsing, explicit policy denials are
+audited. Other decisions require canonical document-action validation,
+allowlist membership and configured accounts before approval admission.
+Final authorization repeats these checks in its transaction. Waiting for
+approval does not reserve units. The initial approval and its decision
+audit commit together. Repeated matching pending requests reuse the same
+audit correlation. Denial correlations are derived from the bound action
+and request ID, allowing identical denials to be deduplicated.
+
+New admission audit events stop when the highest audit sequence reaches
+1,000,000. Existing matching decisions can still be read. This limit applies
+to admission events, not the separate dispatch and settlement ledger.
+Storage or required audit failure prevents a successful approval response
+or dispatch. Malformed and unauthenticated requests do not write audit events.
+The database remains subject to SQLite page and operation limits.
+
 ## Boundaries and flow
 
 The Linux operational server accepts wire version 2 only. Kernel peer UID

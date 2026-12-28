@@ -76,6 +76,11 @@ public:
     void consume(std::string_view approval_id, std::string_view request_id,
                  const Action&, const policy::PolicySnapshot&);
 private:
+    friend class agentguard::durable::Journal;
+    [[nodiscard]] std::string request_impl(const Action&, std::string_view,
+        const policy::PolicySnapshot&, std::int64_t, bool);
+    [[nodiscard]] std::string request_or_get_impl(const Action&, std::string_view,
+        const policy::PolicySnapshot&, std::int64_t, bool);
     storage::Store& store_;
     const Clock& clock_;
     const ApproverAuthority& authority_;

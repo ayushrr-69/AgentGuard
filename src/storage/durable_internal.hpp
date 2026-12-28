@@ -7,6 +7,10 @@ namespace agentguard::durable {
 class Journal {
 public:
     explicit Journal(budget::Service& budget) : budget_(budget) {}
+    void validate(const approval::Action&, const policy::PolicySnapshot&);
+    void denied(const approval::Action&, std::string_view, const policy::PolicySnapshot&);
+    std::string request_approval(approval::Service&, const approval::Action&, std::string_view,
+                                 const policy::PolicySnapshot&);
     budget::Reservation prepare(const approval::Action&, std::string_view, const policy::PolicySnapshot&,
                                 std::string_view, const std::function<void()>&);
     void complete(const budget::Reservation&, budget::Outcome);

@@ -25,6 +25,19 @@ The ASan/UBSan run used halt-on-error, and TSan used halt-on-error with
 process-local `setarch -R`. See the [gateway guide](m3-durable-gateway.md)
 for the execution boundary. Hosted results are recorded in the review report.
 
+### Focused M3D corrections
+
+| Finding | Regression evidence |
+| --- | --- |
+| Database placement and ownership | `OperationalServer.invalid_location`, `invalid_existing_migration`, `exclusive_start` |
+| Strict configuration | `OperationalServer.invalid_limits`, `invalid_entries`, `missing_configuration` |
+| Data controls before approval | `DurableFlow.DisallowedApprovalDoesNotCreateBindingsOrReservations` |
+| Decision audit | `DurableAudit.*` |
+| Operational server lifecycle | `OperationalServer.valid_start_restart`, `legacy_rejected` |
+
+These server tests use one non-root UID. Cross-UID isolation remains pending
+separate authorization and provisioning review.
+
 ## Deterministic security tests
 
 Test policy evaluation independently of any model. Cover unmatched requests, explicit denial precedence, overlapping grants, malformed inputs, unknown tools and repeatability. Exercise authenticated identity spoofing, resource restrictions and direct service access from the agent environment.

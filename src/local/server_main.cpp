@@ -3,17 +3,21 @@
 #include "internal.hpp"
 
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
 #include <csignal>
 #include <fcntl.h>
+#include <filesystem>
 #include <iostream>
 #include <limits>
 #include <pthread.h>
 #include <set>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 namespace {
 using namespace agentguard;
@@ -67,6 +71,43 @@ void fields(const Json& value, std::initializer_list<const char*> names) {
     if (!value.is_object() || value.size() != names.size()) throw std::runtime_error("invalid configuration");
     for (auto name : names) if (!value.contains(name)) throw std::runtime_error("invalid configuration");
 }
+std::int64_t limit_value(const Json& value) {
+    if (!value.is_number_integer()) throw std::runtime_error("invalid budget limit");
+    if (value.is_number_unsigned()) {
+        const auto n = value.get<std::uint64_t>();
+        if (n == 0 || n > static_cast<std::uint64_t>(budget::max_limit))
+            throw std::runtime_error("invalid budget limit");
+        return static_cast<std::int64_t>(n);
+    }
+    const auto n = value.get<std::int64_t>();
+    if (n <= 0 || n > budget::max_limit) throw std::runtime_error("invalid budget limit");
+    return n;
+}
+std::filesystem::path absolute_path(const std::string& text) {
+    const std::filesystem::path p(text);
+    if (!p.is_absolute() || p.lexically_normal() != p || text.find('\0') != text.npos || p.filename().empty())
+        throw std::runtime_error("invalid path");
+    return p;
+}
+bool contains_path(const std::filesystem::path& parent, const std::filesystem::path& child) {
+    auto a = parent.begin(), b = child.begin();
+    for (; a != parent.end(); ++a, ++b) if (b == child.end() || *a != *b) return false;
+    return true;
+}
+void socket_preflight(const std::filesystem::path& path) {
+    Fd dir(::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    for (const auto& part : path.parent_path().relative_path()) {
+        const auto name = part.string();
+        dir = Fd(::openat(dir.get(), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if (!dir) throw std::runtime_error("invalid socket directory");
+    }
+    struct stat st{};
+    if (!dir || ::fstat(dir.get(), &st) != 0 || st.st_uid != ::geteuid() ||
+        (st.st_mode & 0022) || (st.st_mode & 0700) != 0700)
+        throw std::runtime_error("invalid socket directory");
+    if (::fstatat(dir.get(), path.filename().c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)
+        throw std::runtime_error("socket path unavailable");
+}
 void generate_pipe(const char* number) {
     int fd = -1;
     const std::string_view text(number);
@@ -88,6 +129,7 @@ void generate_pipe(const char* number) {
 int main(int argc, char** argv) {
     try {
         if (::geteuid() == 0) throw std::runtime_error("root execution refused");
+        ::umask(0077); // Process-local, before opening SQLite or creating runtime files.
         if (argc == 3 && std::string_view(argv[1]) == "--generate-credential-fd") {
             generate_pipe(argv[2]);
             return 0;
@@ -138,22 +180,50 @@ int main(int argc, char** argv) {
         for (const auto& item : limits.at("principals")) {
             fields(item, {"issuer", "subject", "limit"});
             budget_config.principals.push_back({{item.at("issuer").get<std::string>(),
-                item.at("subject").get<std::string>()}, item.at("limit").get<std::int64_t>()});
+                item.at("subject").get<std::string>()}, limit_value(item.at("limit"))});
         }
         for (const auto& item : limits.at("documents")) {
             fields(item, {"id", "limit"});
-            budget_config.documents.push_back({item.at("id").get<std::string>(), item.at("limit").get<std::int64_t>()});
+            budget_config.documents.push_back({item.at("id").get<std::string>(), limit_value(item.at("limit"))});
         }
         budget_config.permitted_documents = limits.at("permitted_documents").get<std::vector<std::string>>();
+        budget::validate_configuration(budget_config);
+        for (const auto& p : budget_config.principals)
+            if (std::none_of(bindings.begin(), bindings.end(), [&](const auto& b) { return b.principal == p.principal; }))
+                throw std::runtime_error("unregistered budget principal");
+        for (const auto& d : budget_config.documents)
+            if (std::none_of(documents.begin(), documents.end(), [&](const auto& doc) { return doc.id == d.document; }))
+                throw std::runtime_error("unregistered budget document");
+        for (const auto& d : budget_config.permitted_documents)
+            if (std::none_of(budget_config.documents.begin(), budget_config.documents.end(),
+                [&](const auto& doc) { return doc.document == d; }))
+                throw std::runtime_error("missing document budget");
+        const auto db_path = absolute_path(config.at("database_path").get<std::string>());
+        const auto docs_path = absolute_path(config.at("storage_path").get<std::string>());
+        const auto socket_path = absolute_path(config.at("socket_path").get<std::string>());
+        const auto config_path = absolute_path(std::filesystem::canonical(argv[1]).string());
+        const auto db_dir = db_path.parent_path();
+        const auto socket_name = socket_path.filename().string();
+        if (socket_path.string().size() >= sizeof(sockaddr_un::sun_path) || !socket_name.ends_with(".sock") ||
+            socket_name.size() <= 5 || socket_name.size() > 64 ||
+            !std::all_of(socket_name.begin(), socket_name.end() - 5, [](char c) {
+                return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+            }) || contains_path(db_dir, docs_path) || contains_path(docs_path, db_dir) ||
+            contains_path(db_dir, config_path) || contains_path(db_dir, socket_path.parent_path()) ||
+            contains_path(socket_path.parent_path(), db_dir))
+            throw std::runtime_error("overlapping or invalid paths");
+        socket_preflight(socket_path);
         Clock clock;
         NoApprover approver;
         NoSettlement settlement;
-        storage::Store store(config.at("database_path").get<std::string>());
+        auto owner = std::make_shared<durable::DatabaseOwner>(db_path.string());
+        storage::Store store(db_path.string());
         approval::Service approvals(store, clock, approver);
         budget::Service budgets(store, clock, settlement, std::move(budget_config));
         auto durable_gateway = std::make_shared<durable::Gateway>(store, budgets, approvals,
             std::get<std::shared_ptr<const gateway::BearerAuthenticator>>(auth),
-            std::get<policy::PolicySnapshot>(snapshot), std::get<std::shared_ptr<gateway::FilesystemExecutor>>(storage));
+            std::get<policy::PolicySnapshot>(snapshot), std::get<std::shared_ptr<gateway::FilesystemExecutor>>(storage),
+            nullptr, owner);
         local::Server server(config.at("socket_path").get<std::string>(), durable_gateway, std::move(bindings));
         std::cout << "AgentGuard local server ready" << std::endl;
         server.run(shutdown.get());

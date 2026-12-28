@@ -174,6 +174,12 @@ if(BUILD_TESTING)
         agentguard_warnings(durable_tests)
         gtest_discover_tests(durable_tests DISCOVERY_MODE PRE_TEST)
         find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+        foreach(test_name IN ITEMS valid_start_restart missing_configuration invalid_location invalid_existing_migration
+                invalid_limits invalid_entries exclusive_start legacy_rejected)
+            add_test(NAME OperationalServer.${test_name}
+                COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/operational_server_test.py
+                    $<TARGET_FILE:agentguard_server> OperationalServer.test_${test_name})
+        endforeach()
         foreach(test_name IN ITEMS corrupt_manifest existing_account_refused_before_mutation
                 symlink_and_hardlink_refused artifact_hash_mismatch unapproved_build_location
                 account_identity_mismatch unexpected_cleanup_entries interrupted_manifest_refused

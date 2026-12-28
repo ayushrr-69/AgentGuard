@@ -131,7 +131,7 @@ struct Host {
         : store(path + "/ledger.db"), approvals(store, clock, reviewer),
           budgets(store, clock, settlement, {{{{"demo", "agent"}, limit}},
               {{"doc1", limit}, {"doc2", limit}, {"blocked", limit}},
-              permit ? std::vector<std::string>{"doc1", "doc2", "blocked"} : std::vector<std::string>{"doc2"}}),
+              permit ? std::vector<std::string>{"doc1", "doc2", "blocked"} : std::vector<std::string>{"blocked"}}),
           executor(std::make_shared<Recorder>(path)) {
         const std::vector<gateway::CredentialRegistration> registrations{{credential, {"demo", "agent"}}};
         auth = std::get<std::shared_ptr<const gateway::BearerAuthenticator>>(gateway::BearerAuthenticator::create(registrations));

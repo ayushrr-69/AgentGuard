@@ -72,3 +72,10 @@ unknown. Offline reconciliation requires trusted evidence and exclusive
 ownership. The database, lock, policy, host code and filesystem directories
 must remain trusted. Cross-UID verification of the changed server is pending.
 UID separation does not provide general operating-system confinement.
+
+Operational startup validates private native database placement and acquires
+the ownership lock before SQLite initialization. The host must protect
+ancestor directories and the database from replacement. Admission audit
+writes are bounded and deduplicated; authenticated callers can still consume
+the finite admission capacity. Monitor capacity and plan trusted maintenance.
+Denied or pending decisions contain no plaintext credentials or payloads.

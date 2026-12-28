@@ -121,6 +121,51 @@ TEST(DurableFlow, DataControlRejectsOtherwiseAllowedDocument) {
     EXPECT_EQ(content(dir.path, "doc1"), "original doc1");
     EXPECT_EQ(host.budgets.document_balance("doc1").reserved, 0);
 }
+TEST(DurableFlow, DisallowedApprovalDoesNotCreateBindingsOrReservations) {
+    Directory dir; Host host(dir.path, 10, {}, false);
+    Raw raw(db(dir));
+    EXPECT_EQ(host.call(write("review", "data", "doc2")).outcome, O::request_invalid);
+    EXPECT_EQ(host.executor->calls, 0U);
+    for (auto sql : {"SELECT count(*) FROM approvals", "SELECT count(*) FROM approval_requests",
+                     "SELECT count(*) FROM reservations", "SELECT count(*) FROM audit_events"})
+        EXPECT_EQ(raw.number(sql), 0);
+}
+TEST(DurableAudit, DenialsAndPendingApprovalsAreDurableAndDeduplicated) {
+    Directory dir; Host host(dir.path); Raw raw(db(dir));
+    auto denied = write("deny", "forbidden", "blocked");
+    EXPECT_EQ(host.call(denied).outcome, O::policy_denied);
+    EXPECT_EQ(host.call(denied).outcome, O::policy_denied);
+    auto pending = host.call(write("review", "private", "doc2"));
+    ASSERT_EQ(pending.outcome, O::approval_required);
+    EXPECT_EQ(host.call(write("review", "private", "doc2")).approval_reference, pending.approval_reference);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM audit_events WHERE kind=1 AND outcome=2"), 1);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM audit_events WHERE kind=1 AND outcome=3"), 1);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM approvals"), 1);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM reservations"), 0);
+    EXPECT_EQ(host.gateway->handle("invalid", denied).outcome, O::authentication_rejected);
+    EXPECT_EQ(host.call("{").outcome, O::request_invalid);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM audit_events"), 2);
+    EXPECT_EQ(host.executor->calls, 0U);
+}
+TEST(DurableAudit, AdmissionAuditFailureRollsBackApprovalAndDenial) {
+    Directory dir; Host host(dir.path); Raw raw(db(dir));
+    raw.exec("CREATE TRIGGER fail BEFORE INSERT ON audit_events WHEN NEW.kind=1 BEGIN SELECT RAISE(ABORT,'test'); END");
+    EXPECT_EQ(host.call(write("review", "private", "doc2")).outcome, O::internal_failure);
+    EXPECT_EQ(host.call(write("deny", "private", "blocked")).outcome, O::internal_failure);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM approvals"), 0);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM approval_requests"), 0);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM audit_events"), 0);
+    EXPECT_EQ(host.executor->calls, 0U);
+}
+TEST(DurableAudit, AdmissionCapacityFailsClosed) {
+    Directory dir; Host host(dir.path); Raw raw(db(dir));
+    raw.exec("INSERT INTO audit_events VALUES(1000000,'00112233445566778899aabbccddeeff',1,1,1000)");
+    EXPECT_EQ(host.call(write("review", "private", "doc2")).outcome, O::internal_failure);
+    EXPECT_EQ(host.call(write("deny", "private", "blocked")).outcome, O::internal_failure);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM approvals"), 0);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM approval_requests"), 0);
+    EXPECT_EQ(host.executor->calls, 0U);
+}
 TEST(DurableAtomicity, RequiredWritesRollbackBeforeDispatch) {
     for (const auto* trigger : {
         "CREATE TRIGGER fail BEFORE INSERT ON audit_events WHEN NEW.kind=2 BEGIN SELECT RAISE(ABORT,'test'); END",

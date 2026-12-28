@@ -4,6 +4,11 @@ This page describes the legacy in-process compatibility API. The operational
 Linux server uses the [M3D durable gateway](m3-durable-gateway.md) and does
 not fall back to this API.
 
+M3D validates data controls before creating a pending approval and records
+typed denial and initial approval decisions. Approval creation and its audit
+are atomic. See [the durable contract](m3-durable-gateway.md) for capacity
+and failure behavior.
+
 The gateway is an in-process logical enforcement pipeline. A trusted host constructs it with an authenticator, immutable policy snapshot and restricted executor. Only `Gateway::handle` accepts external requests. The host must protect these dependencies and control who can construct or call them. C++ access control does not isolate hostile code in the same process.
 
 ## Trust and flow

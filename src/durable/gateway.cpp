@@ -3,11 +3,14 @@
 #include "../storage/durable_internal.hpp"
 
 #include <cerrno>
+#include <atomic>
 #include <fcntl.h>
 #include <filesystem>
+#include <linux/magic.h>
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 
 namespace agentguard::durable {
@@ -40,9 +43,96 @@ public:
     Owner& operator=(const Owner&) = delete;
 };
 using O = gateway::Outcome;
+
+class SecureOwner {
+    int lock_ = -1;
+public:
+    explicit SecureOwner(const std::string& input) {
+        const std::filesystem::path path(input);
+        const auto name = path.filename().string();
+        if (!path.is_absolute() || path.lexically_normal() != path || name.empty() ||
+            name == "." || name == ".." || input.find('\0') != input.npos)
+            throw std::invalid_argument("invalid database path");
+        int dir = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir < 0) throw std::runtime_error("database directory unavailable");
+        try {
+            for (const auto& component : path.parent_path().relative_path()) {
+                const auto part = component.string();
+                int next = ::openat(dir, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+                if (next < 0) throw std::runtime_error("invalid database ancestor");
+                ::close(dir); dir = next;
+                struct stat st{};
+                if (::fstat(dir, &st) != 0 || (st.st_uid != 0 && st.st_uid != ::geteuid()) ||
+                    ((st.st_mode & 0022) && !(st.st_uid == 0 && (st.st_mode & S_ISVTX))))
+                    throw std::runtime_error("untrusted database ancestor");
+            }
+            struct stat directory{};
+            struct statfs fs{};
+            if (::fstat(dir, &directory) != 0 || directory.st_uid != ::geteuid() ||
+                (directory.st_mode & 0077) || ::fstatfs(dir, &fs) != 0 ||
+                !(fs.f_type == EXT4_SUPER_MAGIC || fs.f_type == XFS_SUPER_MAGIC ||
+                  fs.f_type == BTRFS_SUPER_MAGIC || fs.f_type == TMPFS_MAGIC ||
+                  fs.f_type == OVERLAYFS_SUPER_MAGIC))
+                throw std::runtime_error("private native database directory required");
+            auto check_file = [&](const char* file) {
+                struct stat st{};
+                if (::fstatat(dir, file, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+                    if (errno == ENOENT) return false;
+                    throw std::runtime_error("invalid database file");
+                }
+                if (!S_ISREG(st.st_mode) || st.st_uid != ::geteuid() || st.st_nlink != 1 ||
+                    (st.st_mode & 07777) != 0600 || st.st_dev != directory.st_dev)
+                    throw std::runtime_error("invalid database file");
+                return true;
+            };
+            const bool exists = check_file(name.c_str());
+            for (const auto& suffix : {"-journal", "-wal", "-shm"})
+                (void)check_file((name + suffix).c_str());
+            const auto lock_name = name + ".gateway-lock";
+            (void)check_file(lock_name.c_str());
+            lock_ = ::openat(dir, lock_name.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+            struct stat lock_stat{};
+            if (lock_ < 0 || ::fstat(lock_, &lock_stat) != 0 || !S_ISREG(lock_stat.st_mode) ||
+                lock_stat.st_uid != ::geteuid() || lock_stat.st_nlink != 1 ||
+                (lock_stat.st_mode & 07777) != 0600 || ::flock(lock_, LOCK_EX | LOCK_NB) != 0)
+                throw std::runtime_error("database ownership unavailable");
+            int file = ::openat(dir, name.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC |
+                                (exists ? 0 : O_CREAT | O_EXCL), 0600);
+            struct stat opened{}, current{};
+            const bool valid = file >= 0 && ::fstat(file, &opened) == 0 &&
+                ::fstatat(dir, name.c_str(), &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+                S_ISREG(opened.st_mode) && opened.st_uid == ::geteuid() && opened.st_nlink == 1 &&
+                (opened.st_mode & 07777) == 0600 && opened.st_dev == directory.st_dev &&
+                opened.st_dev == current.st_dev && opened.st_ino == current.st_ino;
+            if (file >= 0) ::close(file);
+            if (!valid) throw std::runtime_error("invalid database file");
+            ::close(dir);
+        } catch (...) {
+            ::close(dir);
+            if (lock_ >= 0) { ::close(lock_); lock_ = -1; }
+            throw;
+        }
+    }
+    ~SecureOwner() { if (lock_ >= 0) ::close(lock_); }
+};
 }
+struct DatabaseOwner::Impl {
+    const std::string path;
+    SecureOwner owner;
+    std::atomic_bool attached{false};
+    explicit Impl(const std::string& p) : path(p), owner(p) {}
+};
+DatabaseOwner::DatabaseOwner(const std::string& path) : impl_(std::make_unique<Impl>(path)) {}
+DatabaseOwner::~DatabaseOwner() = default;
+const std::string& DatabaseOwner::path() const noexcept { return impl_->path; }
+void DatabaseOwner::attach(const std::string& path) {
+    if (path != impl_->path || impl_->attached.exchange(true))
+        throw std::runtime_error("database owner already attached or mismatched");
+}
+void DatabaseOwner::detach() noexcept { impl_->attached.store(false); }
 struct Gateway::Impl {
-    Owner owner;
+    std::shared_ptr<DatabaseOwner> database_owner;
+    std::unique_ptr<Owner> owner;
     Journal journal;
     approval::Service& approvals;
     std::shared_ptr<const gateway::Authenticator> auth;
@@ -51,19 +141,24 @@ struct Gateway::Impl {
     const std::shared_ptr<const Hooks> hooks;
     Impl(storage::Store& store, budget::Service& budget, approval::Service& a,
          std::shared_ptr<const gateway::Authenticator> identity, policy::PolicySnapshot policy,
-         std::shared_ptr<gateway::DocumentExecutor> e, std::shared_ptr<const Hooks> h)
-        : owner(store), journal(budget), approvals(a), auth(std::move(identity)),
+         std::shared_ptr<gateway::DocumentExecutor> e, std::shared_ptr<const Hooks> h, std::shared_ptr<DatabaseOwner> o)
+        : database_owner(std::move(o)), owner(database_owner ? nullptr : std::make_unique<Owner>(store)),
+          journal(budget), approvals(a), auth(std::move(identity)),
           snapshot(std::move(policy)), executor(std::move(e)), hooks(std::move(h)) {
-        if (!budget.uses(store) || !a.uses(store) || !auth || !executor)
+        if ((database_owner && database_owner->path() != store.path()) ||
+            !budget.uses(store) || !a.uses(store) || !auth || !executor)
             throw std::invalid_argument("invalid durable gateway dependencies");
+        if (database_owner) database_owner->attach(store.path());
     }
+    ~Impl() { if (database_owner) database_owner->detach(); }
     void checkpoint(Checkpoint point) const { if (hooks) hooks->reached(point); }
 };
 Gateway::Gateway(storage::Store& store, budget::Service& budget, approval::Service& approvals,
                  std::shared_ptr<const gateway::Authenticator> auth, policy::PolicySnapshot policy,
-                 std::shared_ptr<gateway::DocumentExecutor> executor, std::shared_ptr<const Hooks> hooks)
+                 std::shared_ptr<gateway::DocumentExecutor> executor, std::shared_ptr<const Hooks> hooks,
+                 std::shared_ptr<DatabaseOwner> owner)
     : impl_(std::make_unique<Impl>(store, budget, approvals, std::move(auth), std::move(policy),
-                                  std::move(executor), std::move(hooks))) {}
+                                  std::move(executor), std::move(hooks), std::move(owner))) {}
 Gateway::~Gateway() = default;
 std::optional<policy::Principal> Gateway::authenticate(std::string_view credential) const {
     return impl_->auth->authenticate(credential);
@@ -86,9 +181,13 @@ Result Gateway::handle(std::string_view credential, std::string_view json) const
             {{"document_id", doc}}, {{"document_id", doc}}, std::string(impl_->snapshot.version())};
         if (write) action.arguments.emplace_back("content", write->content());
         const auto decision = policy::evaluate(impl_->snapshot, {*principal, action.tool_id, action.resources}).decision;
-        if (decision == policy::Decision::deny) return {O::policy_denied, {}, {}};
+        if (decision == policy::Decision::deny) {
+            impl_->journal.denied(action, envelope.request_id, impl_->snapshot);
+            return {O::policy_denied, {}, {}};
+        }
+        impl_->journal.validate(action, impl_->snapshot);
         if (decision == policy::Decision::require_approval && envelope.approval_id.empty()) {
-            const auto id = impl_->approvals.request_or_get(action, envelope.request_id, impl_->snapshot, 300000);
+            const auto id = impl_->journal.request_approval(impl_->approvals, action, envelope.request_id, impl_->snapshot);
             return {O::approval_required, {}, id};
         }
         auto ticket = impl_->journal.prepare(action, envelope.request_id, impl_->snapshot, envelope.approval_id,
@@ -130,13 +229,19 @@ std::optional<Status> Gateway::status(std::string_view credential, std::string_v
     return principal ? impl_->journal.status(*principal, request) : std::nullopt;
 }
 struct Recovery::Impl {
-    Owner owner;
+    std::shared_ptr<DatabaseOwner> database_owner;
+    std::unique_ptr<Owner> owner;
     Journal journal;
-    Impl(storage::Store& store, budget::Service& budget) : owner(store), journal(budget) {
-        if (!budget.uses(store)) throw std::invalid_argument("invalid recovery dependencies");
+    Impl(storage::Store& store, budget::Service& budget, std::shared_ptr<DatabaseOwner> o)
+        : database_owner(std::move(o)), owner(database_owner ? nullptr : std::make_unique<Owner>(store)), journal(budget) {
+        if ((database_owner && database_owner->path() != store.path()) || !budget.uses(store))
+            throw std::invalid_argument("invalid recovery dependencies");
+        if (database_owner) database_owner->attach(store.path());
     }
+    ~Impl() { if (database_owner) database_owner->detach(); }
 };
-Recovery::Recovery(storage::Store& store, budget::Service& budget) : impl_(std::make_unique<Impl>(store, budget)) {}
+Recovery::Recovery(storage::Store& store, budget::Service& budget, std::shared_ptr<DatabaseOwner> owner)
+    : impl_(std::make_unique<Impl>(store, budget, std::move(owner))) {}
 Recovery::~Recovery() = default;
 std::vector<Status> Recovery::unresolved(std::string_view after, std::size_t limit) const {
     return impl_->journal.unresolved(after, limit);

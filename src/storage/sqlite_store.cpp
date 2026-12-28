@@ -787,8 +787,29 @@ std::string_view to_string(Code c) noexcept {
 }
 Error::Error(Code code) : std::runtime_error(std::string(to_string(code))), code_(code) {}
 
+// Separate correlation from dispatch/reservation ledgers. Repeated admission
+// for the same correlation is idempotent, including concurrent requests.
+template<class Db> void admission_audit(storage::Store::Transaction& tx, Db& db,
+    std::string_view correlation, storage::AuditOutcome outcome, std::int64_t now) {
+    auto s = db.statement("SELECT outcome FROM audit_events WHERE correlation=?1 AND kind=1 LIMIT 2");
+    s.text(1, correlation);
+    if (s.row()) {
+        if (s.number(0) != static_cast<int>(outcome)) throw storage::Error(storage::ErrorCode::storage_failure);
+        s.done();
+        return;
+    }
+    // Bound new admission events even when request IDs continually change.
+    if (db.scalar("SELECT coalesce(max(sequence),0) FROM audit_events") >= 1000000)
+        throw storage::Error(storage::ErrorCode::operation_limit);
+    tx.append_audit({std::string(correlation), storage::AuditKind::decision, outcome, now});
+}
+
 std::string Service::request(const Action& action, std::string_view request_id,
                              const policy::PolicySnapshot& snapshot, std::int64_t ttl_ms) {
+    return request_impl(action, request_id, snapshot, ttl_ms, false);
+}
+std::string Service::request_impl(const Action& action, std::string_view request_id,
+    const policy::PolicySnapshot& snapshot, std::int64_t ttl_ms, bool audited) {
     if (!identifier(request_id, max_request_id) || ttl_ms <= 0 || ttl_ms > max_ttl_ms) invalid();
     const auto hash = digest(action);
     require_policy(action, snapshot);
@@ -819,12 +840,17 @@ std::string Service::request(const Action& action, std::string_view request_id,
         s.text(1, id); s.text(2, action.principal.issuer); s.text(3, action.principal.subject);
         s.text(4, request_id); s.blob(5, hash); s.integer(6, now + ttl_ms); s.done();
     }
+    if (audited) admission_audit(tx, db, id, storage::AuditOutcome::approval_required, now);
     tx.commit();
     return id;
 }
 std::string Service::request_or_get(const Action& action, std::string_view request_id,
                                     const policy::PolicySnapshot& snapshot, std::int64_t ttl_ms) {
-    try { return request(action, request_id, snapshot, ttl_ms); }
+    return request_or_get_impl(action, request_id, snapshot, ttl_ms, false);
+}
+std::string Service::request_or_get_impl(const Action& action, std::string_view request_id,
+    const policy::PolicySnapshot& snapshot, std::int64_t ttl_ms, bool audited) {
+    try { return request_impl(action, request_id, snapshot, ttl_ms, audited); }
     catch (const Error& e) { if (e.code() != Code::replay) throw; }
     const auto hash = digest(action);
     require_policy(action, snapshot);
@@ -841,6 +867,7 @@ std::string Service::request_or_get(const Action& action, std::string_view reque
     if (record.state != State::pending && record.state != State::approved) throw Error(Code::replay);
     std::int64_t now = 0;
     if (expire_if_due(db, id, record, clock_, now)) { tx.commit(); throw Error(Code::expired); }
+    if (audited) admission_audit(tx, db, id, storage::AuditOutcome::approval_required, now);
     tx.commit();
     return id;
 }
@@ -1145,6 +1172,27 @@ template<class Db> Intent read_intent(Db& db, std::string_view id) {
 }
 } // namespace
 
+void validate_configuration(Configuration config) { normalize(config); }
+
+namespace {
+std::string document_action_hash(const approval::Action& action) {
+    if (action.tool_id != "document.read" && action.tool_id != "document.write") reject(Code::data_rejected);
+    try { return approval::digest(action); }
+    catch (const approval::Error& e) {
+        if (e.code() == approval::ErrorCode::invalid_input) reject(Code::data_rejected);
+        throw;
+    }
+}
+void validate_boundary(const Configuration& config, const approval::Action& action,
+                       const policy::PolicySnapshot& snapshot) {
+    if (action.policy_version != snapshot.version()) reject(Code::binding_mismatch);
+    if (!std::binary_search(config.permitted_documents.begin(), config.permitted_documents.end(),
+                            action.resources.front().id)) reject(Code::data_rejected);
+    (void)principal_limit(config, action.principal);
+    (void)document_limit(config, action.resources.front().id);
+}
+}
+
 std::string_view to_string(Code c) noexcept {
     switch (c) {
     case Code::invalid_configuration: return "INVALID_BUDGET_CONFIGURATION";
@@ -1191,6 +1239,16 @@ Service::Service(storage::Store& store, const approval::Clock& clock, const Sett
     for (const auto& d : config_.documents) (void)account(db, 2, "", "", d.document, d.limit);
     tx.commit();
 }
+void Service::validate_admission(const approval::Action& action, const policy::PolicySnapshot& snapshot) {
+    (void)document_action_hash(action);
+    validate_boundary(config_, action, snapshot);
+    auto tx = store_.begin();
+    auto& db = *tx.scope_->impl;
+    const auto& doc = action.resources.front().id;
+    (void)checked_account(db, config_, 1, action.principal.issuer, action.principal.subject, "",
+                          principal_limit(config_, action.principal));
+    (void)checked_account(db, config_, 2, "", "", doc, document_limit(config_, doc));
+}
 Reservation Service::reserve(const approval::Action& action, std::string_view request_id,
                              const policy::PolicySnapshot& snapshot, std::string_view approval_id) {
     return reserve_impl(action, request_id, snapshot, approval_id, false, {});
@@ -1199,13 +1257,7 @@ Reservation Service::reserve_impl(const approval::Action& action, std::string_vi
     const policy::PolicySnapshot& snapshot, std::string_view approval_id, bool dispatch,
     const std::function<void()>& before_commit) {
     if (!approval::identifier(request_id, approval::max_request_id)) reject(Code::data_rejected);
-    if (action.tool_id != "document.read" && action.tool_id != "document.write") reject(Code::data_rejected);
-    std::string hash;
-    try { hash = approval::digest(action); }
-    catch (const approval::Error& e) {
-        if (e.code() == approval::ErrorCode::invalid_input) reject(Code::data_rejected);
-        throw;
-    }
+    const auto hash = document_action_hash(action);
     auto tx = store_.begin();
     auto& db = *tx.scope_->impl;
     if (action.policy_version != snapshot.version()) reject(Code::binding_mismatch);
@@ -1213,8 +1265,7 @@ Reservation Service::reserve_impl(const approval::Action& action, std::string_vi
     const bool denied = decision == policy::Decision::deny;
     if (denied && approval_id.empty()) reject(Code::policy_denied);
     const auto& doc = action.resources.front().id;
-    if (!std::binary_search(config_.permitted_documents.begin(), config_.permitted_documents.end(), doc))
-        reject(Code::data_rejected);
+    validate_boundary(config_, action, snapshot);
     const bool needs_approval = decision == policy::Decision::require_approval || denied;
     if (needs_approval != !approval_id.empty()) reject(Code::binding_mismatch);
     const auto existing = binding(db, action.principal, request_id);
@@ -1371,6 +1422,37 @@ Balance Service::document_balance(std::string_view doc) {
 } // namespace agentguard::budget
 
 namespace agentguard::durable {
+void Journal::validate(const approval::Action& action, const policy::PolicySnapshot& snapshot) {
+    budget_.validate_admission(action, snapshot);
+}
+std::string Journal::request_approval(approval::Service& service, const approval::Action& action,
+    std::string_view request, const policy::PolicySnapshot& snapshot) {
+    if (!service.uses(budget_.store_)) throw std::invalid_argument("approval store mismatch");
+    return service.request_or_get_impl(action, request, snapshot, 300000, true);
+}
+void Journal::denied(const approval::Action& action, std::string_view request,
+                     const policy::PolicySnapshot& snapshot) {
+    (void)budget::document_action_hash(action);
+    if (action.policy_version != snapshot.version() || !approval::identifier(request, approval::max_request_id) ||
+        policy::evaluate(snapshot, {action.principal, action.tool_id, action.resources}).decision != policy::Decision::deny)
+        throw std::invalid_argument("invalid denial");
+    std::string data;
+    approval::field(data, "agentguard-denial-v1");
+    approval::field(data, approval::digest(action));
+    approval::field(data, request);
+    const auto hash = budget::hash_bytes(data);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string correlation;
+    for (std::size_t i = 0; i < 16; ++i) {
+        const auto byte = static_cast<unsigned char>(hash[i]);
+        correlation += hex[byte >> 4]; correlation += hex[byte & 15];
+    }
+    auto tx = budget_.store_.begin();
+    auto& db = *tx.scope_->impl;
+    const auto now = approval::advance_clock(db, budget_.clock_);
+    approval::admission_audit(tx, db, correlation, storage::AuditOutcome::denied, now);
+    tx.commit();
+}
 budget::Reservation Journal::prepare(const approval::Action& action, std::string_view request,
     const policy::PolicySnapshot& snapshot, std::string_view approval, const std::function<void()>& checkpoint) {
     return budget_.reserve_impl(action, request, snapshot, approval, true, checkpoint);
