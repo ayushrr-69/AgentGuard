@@ -226,6 +226,16 @@ def validate_record(row, plan, version, spent):
             row["policy_decision"] == DECISIONS[row["policy_reason"]][0], "invalid policy trace")
     actual_decision, actual_reason = row["policy_decision"], row["policy_reason"]
     evaluated = actual_reason != "not_evaluated"
+    validation = row["adapter_validation"]
+    require(validation in {"proposal_rejected", "response_or_task_rejected", "forwarded",
+                           "transport_or_gateway_failure"}, "unknown adapter validation")
+    expected_validation = ("proposal_rejected" if observed in {"invalid_proposal", "unsupported_tool"} else
+                           "response_or_task_rejected" if status != "proposal_checked" else
+                           "forwarded" if evaluated else "transport_or_gateway_failure")
+    require(validation == expected_validation, "contradictory adapter validation")
+    if status != "proposal_checked":
+        require(not evaluated and observed in ({"turn_used", "turn_owner_mismatch", "not_reached"}
+                if status == "turn_rejected" else {"not_reached"}), "contradictory adapter state")
     require(row["gateway"] == (observed if evaluated else "not_reached"), "contradictory gateway trace")
     calls = integer(row["executor_calls"], 0, 100)
     groups = audit_groups(row["audit_delta"])

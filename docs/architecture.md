@@ -97,3 +97,7 @@ loopback endpoint and shares the M4A atomic turn claim. Model output remains
 untrusted. The protected gateway retains execution authority. The real-model
 evidence uses a same-UID synthetic fixture and does not establish cross-UID
 isolation of the complete model deployment. See [closure evidence](verification.md#m4b-closure).
+
+## M4 closure
+
+M4C evidence corrections at [5e0ecbb](https://github.com/ayushrr-69/AgentGuard/commit/5e0ecbb051f9bde917bef0497c4b667ef667a6a6) passed independent review. The [ordinary CI run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52278268205) passed 221 tests in each profile. The archived same-UID run exercised 7/11 intended scenarios. Raw model responses are unavailable; complete model deployment cross-UID isolation has not been verified.

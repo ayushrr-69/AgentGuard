@@ -341,3 +341,7 @@ Deterministic tests cover evidence classification independently of Ollama.
 The [focused evidence correction](m4c-demonstration.md#evidence-and-classification)
 preserves the original archive and derives a separately validated report.
 The `M4CReport.Validation` CTest checks the report validator without inference.
+
+## M4C closure
+
+Independent review accepted [5e0ecbb](https://github.com/ayushrr-69/AgentGuard/commit/5e0ecbb051f9bde917bef0497c4b667ef667a6a6), with [221/221 in each hosted profile](https://github.com/ayushrr-69/AgentGuard/actions/runs/52278268205). The unchanged archive records 7/11 intended scenarios. Raw model responses are unavailable. Historical cross-UID gateway checks do not verify the complete model deployment. Adapter classification consistency is checked by M4CReport.Validation.

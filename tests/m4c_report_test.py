@@ -98,6 +98,16 @@ class EvidenceValidation(unittest.TestCase):
         r[-2]["policy_decision"], r[-2]["policy_reason"] = "DENY", "EXPLICIT_DENY"
         self.reject(r)
 
+    def test_adapter_validation_classification(self):
+        for value in ("arbitrary", "", None, "proposal_rejected", "response_or_task_rejected",
+                      "transport_or_gateway_failure"):
+            r = rows()
+            r[0]["adapter_validation"] = value
+            self.reject(r)
+        r = rows()
+        r[7]["adapter_validation"] = "forwarded"
+        self.reject(r)
+
     def test_archive_pin(self):
         with self.assertRaises(ValueError):
             REPORT["validate"](SOURCE + b"\n", True)

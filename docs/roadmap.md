@@ -20,3 +20,7 @@ Each milestone depends on review and approval of the preceding milestone. Accept
 | M8 | Final audit, documentation and portfolio release | Resolve blocking findings and link claims to reproducible evidence and CI. |
 
 M0 requires a C++20 toolchain, CMake 3.22 or newer and the pinned test dependency. M1 extends the foundation after M0 approval. M2 introduces deployment isolation and service identities. M3 needs durable transactional state. M4 requires a local model and sufficient memory. M5 and M6 depend on stable gateway contracts. M7 and M8 depend on the integrated system.
+
+## M5 stages
+
+M4C is independently accepted. M5A adds the pinned stdio MCP adapter. M5B verifies real external client interoperability. M5C verifies the integrated deployment boundary.
