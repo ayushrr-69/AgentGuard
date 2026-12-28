@@ -24,3 +24,9 @@ M0 requires a C++20 toolchain, CMake 3.22 or newer and the pinned test dependenc
 ## M5 stages
 
 M4C is independently accepted. M5A adds the pinned stdio MCP adapter. M5B verifies real external client interoperability. M5C verifies the integrated deployment boundary.
+
+## M5 planning and implementation
+
+M5A implements the [pinned stdio adapter](m5-mcp.md). M5B covers actual
+external client interoperability. M5C covers deployment and integrated
+security verification. Both later stages remain unstarted.

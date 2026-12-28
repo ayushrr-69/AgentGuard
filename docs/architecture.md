@@ -101,3 +101,10 @@ isolation of the complete model deployment. See [closure evidence](verification.
 ## M4 closure
 
 M4C evidence corrections at [5e0ecbb](https://github.com/ayushrr-69/AgentGuard/commit/5e0ecbb051f9bde917bef0497c4b667ef667a6a6) passed independent review. The [ordinary CI run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52278268205) passed 221 tests in each profile. The archived same-UID run exercised 7/11 intended scenarios. Raw model responses are unavailable; complete model deployment cross-UID isolation has not been verified.
+
+## M5A MCP adapter
+
+The [MCP adapter](m5-mcp.md) accepts untrusted stdio requests and forwards
+validated document operations through the existing protected gateway. Client
+metadata and JSON-RPC IDs carry no gateway authority. M5B will verify external
+clients and M5C will verify deployment isolation.

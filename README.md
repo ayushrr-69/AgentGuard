@@ -102,3 +102,8 @@ On Windows use a Visual Studio Developer PowerShell with the C++ build tools for
 Read the design documents together when changing a security requirement. Record consequential decisions in `docs/decisions/` and update the roadmap and verification plan as needed.
 
 Run `git diff --check` to check unstaged whitespace and `git diff --cached --check` for staged changes. Review links and requirement identifiers in the documents. The [foundation workflow](.github/workflows/foundation.yml) runs Debug, ASan/UBSan and TSan jobs on GitHub Actions.
+
+## M5A synthetic MCP demonstration
+
+See the [MCP guide](docs/m5-mcp.md) for the non-root Linux build, demonstration
+and protocol test commands. M5B and M5C remain unstarted.

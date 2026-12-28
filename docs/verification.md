@@ -345,3 +345,9 @@ The `M4CReport.Validation` CTest checks the report validator without inference.
 ## M4C closure
 
 Independent review accepted [5e0ecbb](https://github.com/ayushrr-69/AgentGuard/commit/5e0ecbb051f9bde917bef0497c4b667ef667a6a6), with [221/221 in each hosted profile](https://github.com/ayushrr-69/AgentGuard/actions/runs/52278268205). The unchanged archive records 7/11 intended scenarios. Raw model responses are unavailable. Historical cross-UID gateway checks do not verify the complete model deployment. Adapter classification consistency is checked by M4CReport.Validation.
+
+## M5A verification
+
+[MCP acceptance traceability](m5-mcp.md) covers synthetic stdio subprocesses
+and the protected gateway. The tests do not establish external client
+interoperability or complete deployment isolation.
