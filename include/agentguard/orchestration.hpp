@@ -4,9 +4,11 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
+namespace agentguard::ollama { class Adapter; }
 namespace agentguard::orchestration {
 
 inline constexpr std::size_t max_proposal_bytes = gateway::max_request_bytes;
@@ -55,6 +57,11 @@ public:
     [[nodiscard]] bool model_text_safe(const Turn&, std::string_view) const noexcept;
     [[nodiscard]] Result execute(Turn&, std::string_view model_output) const;
 private:
+    friend class agentguard::ollama::Adapter;
+    // Only the adapter may continue a claimed turn. Public execute claims its own turn.
+    [[nodiscard]] std::optional<Outcome> claim(Turn&) const noexcept;
+    [[nodiscard]] bool protected_text_safe(const Turn&, std::string_view) const noexcept;
+    [[nodiscard]] Result execute_claimed(Turn&, std::string_view) const;
     const std::string socket_path_;
     const uid_t server_uid_;
     const std::shared_ptr<const Turn::Identity> identity_;

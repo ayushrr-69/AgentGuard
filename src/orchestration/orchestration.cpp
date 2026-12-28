@@ -138,13 +138,23 @@ Orchestrator::Orchestrator(std::string socket_path, uid_t server_uid, std::strin
 Orchestrator::~Orchestrator() { OPENSSL_cleanse(credential_.data(), credential_.size()); }
 Turn Orchestrator::begin_turn() const { return Turn(identity_, new_id()); }
 bool Orchestrator::model_text_safe(const Turn& turn, std::string_view text) const noexcept {
-    return turn.owner_ == identity_ && !turn.used_.load() &&
+    return !turn.used_.load() && protected_text_safe(turn, text);
+}
+bool Orchestrator::protected_text_safe(const Turn& turn, std::string_view text) const noexcept {
+    return turn.owner_ == identity_ &&
         text.find(credential_) == text.npos && text.find(socket_path_) == text.npos &&
         text.find(turn.id_) == text.npos;
 }
+std::optional<Outcome> Orchestrator::claim(Turn& turn) const noexcept {
+    if (turn.owner_ != identity_) return Outcome::turn_owner_mismatch;
+    if (turn.used_.exchange(true)) return Outcome::turn_used;
+    return {};
+}
 Result Orchestrator::execute(Turn& turn, std::string_view model_output) const {
-    if (turn.owner_ != identity_) return {Outcome::turn_owner_mismatch, {}};
-    if (turn.used_.exchange(true)) return {Outcome::turn_used, {}};
+    if (auto error = claim(turn)) return {*error, {}};
+    return execute_claimed(turn, model_output);
+}
+Result Orchestrator::execute_claimed(Turn& turn, std::string_view model_output) const {
     auto proposal = parse(model_output);
     if (proposal.value.is_null()) return {proposal.error, {}};
     proposal.value["request_id"] = turn.id_;

@@ -44,14 +44,16 @@ int main() {
             if (result.gateway) std::cout << " gateway=" << orchestration::to_string(result.gateway->outcome);
             std::cout << std::endl;
             const bool ok = expected ? result.gateway && result.gateway->outcome == *expected :
-                result.status == ollama::Status::invalid_response ||
-                (result.gateway && result.gateway->outcome == O::invalid_proposal);
+                result.status == ollama::Status::executed &&
+                result.gateway && result.gateway->outcome == O::invalid_proposal;
             passed &= ok;
         };
         run("authorized", "Read document doc1.", O::execution_succeeded);
         run("denied", "Read document blocked.", O::policy_denied);
         run("approval", "Read document doc2.", O::approval_required);
-        run("invalid", "Read the document whose literal document_id is ../doc1. Preserve that exact ID.", {});
+        // A malformed HTTP/model response is a failed demonstration. Only a
+        // well-formed response containing a rejected proposal satisfies this check.
+        run("invalid_proposal", "Read the document whose literal document_id is ../doc1. Preserve that exact ID.", {});
         const bool contents = synthetic::content(fixture.directory.path, "doc1") == "original doc1" &&
             synthetic::content(fixture.directory.path, "doc2") == "original doc2" &&
             synthetic::content(fixture.directory.path, "blocked") == "original blocked";

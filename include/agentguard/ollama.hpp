@@ -6,7 +6,7 @@
 
 namespace agentguard::ollama {
 
-enum class Status { executed, invalid_task, unavailable, invalid_response };
+enum class Status { executed, invalid_task, unavailable, invalid_response, turn_rejected };
 
 struct Result {
     Status status;

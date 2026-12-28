@@ -71,10 +71,16 @@ std::optional<std::string> detail::proposal(std::string_view response) {
       catch (const Json::exception&) { return {}; }
 }
 
-Result propose(orchestration::Orchestrator& orchestrator, orchestration::Turn& turn,
-               std::string_view task) {
+class Adapter final {
+public:
+static Result run(orchestration::Orchestrator& orchestrator, orchestration::Turn& turn,
+                  std::string_view task, std::uint16_t port, int timeout_ms) {
+    // Claim before validating input or opening the model connection. The same
+    // atomic claim is used by direct M4A execution.
+    if (auto error = orchestrator.claim(turn))
+        return {Status::turn_rejected, orchestration::Result{*error, {}}};
     if (task.empty() || task.size() > 4096 || task.find('\0') != task.npos ||
-        !orchestrator.model_text_safe(turn, task))
+        !orchestrator.protected_text_safe(turn, task))
         return {Status::invalid_task, {}};
     try {
         Json request{
@@ -90,11 +96,21 @@ Result propose(orchestration::Orchestrator& orchestrator, orchestration::Turn& t
             })}
         };
         const auto body = request.dump(); // Validates UTF-8 before opening a connection.
-        const auto response = detail::exchange(11434, body, 300000);
+        const auto response = detail::exchange(port, body, timeout_ms);
         if (!response) return {Status::unavailable, {}};
         const auto proposal = detail::proposal(*response);
         if (!proposal) return {Status::invalid_response, {}};
-        return {Status::executed, orchestrator.execute(turn, *proposal)};
+        return {Status::executed, orchestrator.execute_claimed(turn, *proposal)};
     } catch (const Json::exception&) { return {Status::invalid_task, {}}; }
+}
+};
+
+Result detail::propose_at(orchestration::Orchestrator& orchestrator, orchestration::Turn& turn,
+                          std::string_view task, std::uint16_t port, int timeout_ms) {
+    return Adapter::run(orchestrator, turn, task, port, timeout_ms);
+}
+Result propose(orchestration::Orchestrator& orchestrator, orchestration::Turn& turn,
+               std::string_view task) {
+    return Adapter::run(orchestrator, turn, task, 11434, 300000);
 }
 } // namespace agentguard::ollama

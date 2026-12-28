@@ -48,6 +48,10 @@ Concurrent calls on the same owned turn compete for one atomic use. At most
 one proceeds, and the others return `turn_used`. The host must keep the
 orchestrator and turn alive until all calls finish.
 
+The [Ollama adapter](m4b-ollama.md) shares this atomic claim. It claims the
+turn before validating the task or contacting the model. Failed inference
+also spends the turn. Foreign instances leave the owner's turn untouched.
+
 No automatic approval, retry, budget extension or reconciliation occurs.
 An unknown result requires trusted investigation through the M3D procedure.
 The adapter contract and future gates are in the [M4 plan](m4-plan.md).

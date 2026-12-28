@@ -24,6 +24,22 @@ processes. Protect the host, socket credentials and runtime separately.
 The adapter has no executor interface. No new library dependency is needed.
 Mock HTTP tests use ephemeral loopback ports and never require Ollama.
 
+## Turn lifecycle
+
+The adapter atomically claims the originating orchestrator's turn before
+checking task text or connecting. Invalid tasks, connection failures,
+timeouts, malformed responses, rejected proposals and successful executions
+all spend the turn. Direct M4A execution uses the same claim. Concurrent
+callers can initiate at most one inference or direct execution. A foreign
+orchestrator is rejected before the claim and leaves the owner's turn usable.
+The host must keep both objects alive until all calls return. A new turn
+requires a deliberate host decision.
+
+The internal mock seam changes the loopback port and deadline for tests only.
+The public API has no endpoint override. The adapter returns no approval
+reference. Successful read content remains subject to the M4A withholding
+checks and the host's data-handling contract.
+
 ## Runtime provenance
 
 The user-space installation used [Ollama v0.40.26](https://github.com/ollama/ollama/releases/tag/v0.40.26).
@@ -92,3 +108,29 @@ Local Debug, ASan/UBSan and TSan each passed 209/209 tests, including the
 203 baseline tests and six new mock HTTP tests. The first Ollama startup
 generated a user-local key pair. It was moved to the private runtime directory
 after shutdown without exposing the private key.
+
+## Focused correction verification
+
+The owner confirmed stable plugged-in power before the repeat run. The
+existing archive matched its approved SHA-256. The extracted runtime matched
+archive contents with expected non-root ownership differences. All five
+model blobs and their sizes matched the local manifest. The local manifest
+SHA-256 was `6214d088d3846e16c9fe00adcbabdbfddc61ce4a70daacc46cb2310c38603054`.
+The API reported model digest
+`0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0`
+and Q4_K_M. These are distinct identifiers.
+
+The fresh same-UID fixture produced `execution_succeeded`, `policy_denied`,
+`approval_required` and `invalid_proposal`. The last was a valid HTTP/model
+response containing a rejected proposal. There were four chat requests,
+four HTTP 200 responses, one executor call, one successful execution audit,
+and unchanged documents. The first request took 2m20s according to the
+server log. GPU offload was 100% in `ollama ps`. No cold or warm request
+failed in this repeat. The earlier 180-second timeout had no established
+cause. These observations do not support a power-mode performance comparison.
+
+The `OllamaAdapter` tests cover complete adapter-to-gateway decisions,
+private prompt fields, terminal failures, ownership, concurrent claims and
+exact mock request and executor counts. Debug, ASan/UBSan and TSan each
+passed 215/215 local tests, including all 209 baseline tests. TSan used the
+process-local `setarch -R` workaround.

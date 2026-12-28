@@ -115,3 +115,14 @@ synthetic demonstration and limits of this standalone component.
 The [M3 closure](verification.md#m3-closure) records the approved commit and
 hosted checks. Separate Linux identities demonstrated denial of direct access
 to provisioned resources. They do not isolate all files or network access.
+
+## M4B model turns
+
+An Ollama response is untrusted text. The adapter validates the HTTP response
+and passes a proposal to M4A, which uses the protected gateway for decisions.
+The model cannot approve an operation. A turn is a one-use host object.
+The adapter claims it before contacting the model, so a timeout or invalid
+task still spends it. Two concurrent callers cannot both start inference.
+The originating orchestrator owns the turn and a foreign instance cannot
+consume it. A trusted host must deliberately create a new turn when appropriate.
+See [M4B](m4b-ollama.md) for mock tests and the separate real-model evidence.
