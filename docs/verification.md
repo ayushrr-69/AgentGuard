@@ -358,3 +358,44 @@ Metadata validation, separate serialized response bounds and failed-output
 handling are covered by the focused tests in [the MCP guide](m5-mcp.md).
 The adapter remains modern stdio only and does not fetch metadata URLs or
 authenticate clients using their self-reported identity.
+
+## M5A durable-concurrency reliability investigation
+
+The [original ASan/UBSan job](https://github.com/ayushrr-69/AgentGuard/actions/runs/52285699968/job/161696552175)
+failed at commit [058231acd604d4ee5905a8dda8fb7b3a88d1efeb](https://github.com/ayushrr-69/AgentGuard/commit/058231acd604d4ee5905a8dda8fb7b3a88d1efeb).
+CTest exited 8 with DurableConcurrency.DistinctPayloadsStayAssociatedAndIndependentStoreCanInspect
+failing after 357 ms. At tests/durable_test.cpp lines 323–332 the assertions
+reported success 0 versus 4, executor calls 0 versus 4, writes empty versus
+four doc1 payloads, doc1 not starting with payload, and confirmed dispatch
+records 0 versus 4. The original test did not record individual outcomes.
+The [retried ASan/UBSan job](https://github.com/ayushrr-69/AgentGuard/actions/runs/52285699968/job/161698683213)
+passed 243/243. A retry does not establish the cause.
+
+The fixture starts eight workers at a barrier against one gateway and one
+shared Store. A second Store is open for inspection but performs no concurrent
+writes in this test. Four requests target allowed doc1 and four target
+approval-required doc2. Authentication and policy snapshots are read-only.
+The Store serializes transactions with a mutex and BEGIN IMMEDIATE.
+The mutex acquisition and SQLite busy timeout are each 250 ms. Transactions
+roll back on scope destruction, and commit failures report uncertainty.
+The gateway maps unexpected storage errors before dispatch to internal_failure.
+Approval admission also uses a transaction. A per-statement SQLite progress
+budget bounds VM work. These paths can reject work without dispatch.
+
+No historical per-request result or SQLite error was captured. Lock contention,
+scheduling delay, storage failure and other pre-dispatch failures remain
+hypotheses. The 357 ms duration alone cannot establish a timeout. The test
+uses separate result slots and reads them after joining workers. The added
+trusted test hooks record policy evaluation and dispatch checkpoints per worker.
+The test now asserts each expected outcome and reports its label and stage mask
+on failure. It preserves the original success, payload, effect and ledger
+assertions. No production gateway, timeout, retry or locking behavior changed.
+
+On non-root WSL, ASan/UBSan passed 200 bounded repetitions, followed by 60
+repetitions with a process-local single-CPU affinity and one bounded CPU
+load process. Both runs exited 0. One instrumented ASan sample recorded workers
+0,2,4,6 as approval_required with mask 1 and workers 1,3,5,7 as
+execution_succeeded with mask 31. Mask bits 1,2,4,8,16 mean policy evaluation,
+before authorization commit, after intent commit, after execution and after
+outcome commit respectively. No failure was reproduced. The diagnostics
+can affect scheduling and do not establish reliability on every host.

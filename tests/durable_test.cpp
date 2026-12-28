@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 #include <barrier>
+#include <array>
 #include <csignal>
 #include <poll.h>
 #include <sys/eventfd.h>
@@ -307,19 +308,61 @@ TEST(DurableConcurrency, ApprovedActionCanBeClaimedOnlyOnce) {
     EXPECT_EQ(success, 1); EXPECT_EQ(host.executor->calls, 1U);
     EXPECT_EQ(content(dir.path, "doc2"), "new");
 }
+// Gateway hooks run synchronously on the calling thread. Each worker owns
+// one slot and the test reads the slots only after joining all workers.
+thread_local std::size_t diagnostic_worker = 0;
+struct ConcurrentTrace final : durable::Hooks {
+    mutable std::array<unsigned, 8> stages{};
+    void evaluated(const policy::Result&) const override {
+        stages[diagnostic_worker] |= 1U;
+    }
+    void reached(durable::Checkpoint point) const override {
+        stages[diagnostic_worker] |=
+            2U << static_cast<unsigned>(point);
+    }
+};
+const char* outcome_label(O outcome) {
+    switch (outcome) {
+    case O::authentication_rejected: return "authentication_rejected";
+    case O::request_invalid: return "request_invalid";
+    case O::tool_unsupported: return "tool_unsupported";
+    case O::policy_denied: return "policy_denied";
+    case O::approval_required: return "approval_required";
+    case O::execution_succeeded: return "execution_succeeded";
+    case O::execution_failed_no_effect: return "execution_failed_no_effect";
+    case O::execution_uncertain: return "execution_uncertain";
+    case O::internal_failure: return "internal_failure";
+    case O::budget_rejected: return "budget_rejected";
+    case O::replay_rejected: return "replay_rejected";
+    }
+    return "unknown";
+}
 TEST(DurableConcurrency, DistinctPayloadsStayAssociatedAndIndependentStoreCanInspect) {
-    Directory dir; Host host(dir.path);
+    Directory dir; auto trace = std::make_shared<ConcurrentTrace>(); Host host(dir.path, 100, trace);
     storage::Store other(db(dir));
     std::barrier start(8);
     std::atomic<int> success{0};
+    std::array<O, 8> outcomes{};
     std::vector<std::thread> threads;
     for (int i = 0; i < 8; ++i) threads.emplace_back([&, i] {
+        diagnostic_worker = static_cast<std::size_t>(i);
         start.arrive_and_wait();
         const auto id = "request" + std::to_string(i);
         const auto payload = "payload" + std::to_string(i);
-        if (host.call(write(id, payload, i % 2 ? "doc1" : "doc2")).outcome == O::execution_succeeded) ++success;
+        const auto outcome = host.call(write(id, payload, i % 2 ? "doc1" : "doc2")).outcome;
+        outcomes[static_cast<std::size_t>(i)] = outcome;
+        if (outcome == O::execution_succeeded) ++success;
     });
     for (auto& t : threads) t.join();
+    std::string observed;
+    for (std::size_t i = 0; i < outcomes.size(); ++i) {
+        if (!observed.empty()) observed += ",";
+        observed += std::to_string(i) + ":" + outcome_label(outcomes[i]) + ":" + std::to_string(trace->stages[i]);
+        const auto expected = i % 2 ? O::execution_succeeded : O::approval_required;
+        EXPECT_EQ(outcomes[i], expected) << "worker=" << i << " outcome=" << outcome_label(outcomes[i])
+            << " stage_mask=" << trace->stages[i];
+    }
+    ::testing::Test::RecordProperty("worker_outcomes_and_stage_masks", observed);
     EXPECT_EQ(success, 4); // doc2 requires approval
     EXPECT_EQ(host.executor->calls, 4U);
     std::sort(host.executor->writes.begin(), host.executor->writes.end());
