@@ -219,7 +219,7 @@ if(BUILD_TESTING)
         gtest_discover_tests(ollama_tests DISCOVERY_MODE PRE_TEST)
         find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
         add_executable(mcp_tests tests/mcp_test.cpp)
-        target_link_libraries(mcp_tests PRIVATE agentguard_mcp nlohmann_json::nlohmann_json GTest::gtest_main)
+        target_link_libraries(mcp_tests PRIVATE agentguard_mcp agentguard_filesystem nlohmann_json::nlohmann_json GTest::gtest_main)
         set_target_properties(mcp_tests PROPERTIES CXX_EXTENSIONS OFF)
         agentguard_warnings(mcp_tests)
         gtest_discover_tests(mcp_tests DISCOVERY_MODE PRE_TEST)
@@ -228,7 +228,7 @@ if(BUILD_TESTING)
         set_target_properties(mcp_demo PROPERTIES CXX_EXTENSIONS OFF)
         agentguard_warnings(mcp_demo)
         foreach(test_name IN ITEMS discovery read_write denial approval budget malformed oversized version
-                unknown_method duplicate_fields authority disconnected eof)
+                unknown_method duplicate_fields authority disconnected eof metadata bad_metadata max_response)
             add_test(NAME MCPStdio.${test_name}
                 COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_stdio_test.py
                     $<TARGET_FILE:agentguard_server> $<TARGET_FILE:agentguard_mcp_server> MCPStdio.test_${test_name})

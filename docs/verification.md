@@ -351,3 +351,10 @@ Independent review accepted [5e0ecbb](https://github.com/ayushrr-69/AgentGuard/c
 [MCP acceptance traceability](m5-mcp.md) covers synthetic stdio subprocesses
 and the protected gateway. The tests do not establish external client
 interoperability or complete deployment isolation.
+
+### M5A focused corrections
+
+Metadata validation, separate serialized response bounds and failed-output
+handling are covered by the focused tests in [the MCP guide](m5-mcp.md).
+The adapter remains modern stdio only and does not fetch metadata URLs or
+authenticate clients using their self-reported identity.

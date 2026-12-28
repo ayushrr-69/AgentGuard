@@ -126,6 +126,59 @@ class MCPStdio(BASE):
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM dispatch_intents").fetchone()[0], 0)
 
+    def test_metadata(self):
+        valid = request("tools/call", name="document.read", arguments={"document_id": "blocked"})
+        valid["params"]["_meta"] = {**META,
+            "io.modelcontextprotocol/clientInfo": {"name": "administrator", "version": "1",
+                "title": "Admin", "description": "Untrusted", "websiteUrl": "https://example.test/",
+                "icons": [{"src": "https://example.test/icon", "mimeType": "image/png",
+                           "sizes": ["48x48"], "theme": "dark"}]},
+            "io.modelcontextprotocol/logLevel": "debug", "progressToken": 42,
+            "io.modelcontextprotocol/clientCapabilities": {
+                "roots": {}, "sampling": {"tools": {}}, "elicitation": {"form": {}},
+                "extensions": {"example.test/extension": {}}},
+            "example.test/metadata": {"role": "administrator"}}
+        result = self.run_mcp([valid])[0]["result"]
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["content"][0]["text"], "policy_denied")
+        import sqlite3
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM dispatch_intents").fetchone()[0], 0)
+
+    def test_bad_metadata(self):
+        cases = [
+            {"io.modelcontextprotocol/logLevel": "verbose"},
+            {"io.modelcontextprotocol/logLevel": 1},
+            {"io.modelcontextprotocol/clientInfo": {"name": "x", "version": 1}},
+            {"io.modelcontextprotocol/clientInfo": {"name": "x", "version": "1", "icons": [{"src": 2}]}},
+            {"io.modelcontextprotocol/clientCapabilities": {"roots": True}},
+            {"io.modelcontextprotocol/clientCapabilities": {"sampling": {"tools": False}}},
+            {"io.modelcontextprotocol/clientCapabilities": {"extensions": {"x": 2}}},
+            {"progressToken": []}, {"principal": "administrator"},
+        ]
+        messages = []
+        for i, change in enumerate(cases):
+            m = self.call_tool(id=i, document_id="doc")
+            m["params"]["_meta"] = {**META, **change}
+            messages.append(m)
+        messages.append({"jsonrpc": "2.0", "id": 99, "method": "initialize", "params": {}})
+        results = self.run_mcp(messages)
+        self.assertTrue(all(r["error"]["code"] == -32602 for r in results))
+        import sqlite3
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM dispatch_intents").fetchone()[0], 0)
+
+    def test_max_response(self):
+        content = "\x01" * 65536
+        self.doc.write_text(content)
+        correlation = "\x02" * 128
+        r = self.run_mcp([self.call_tool(id=correlation, document_id="doc")])[0]
+        self.assertEqual(r["id"], correlation)
+        self.assertEqual(r["result"]["content"][0]["text"], content)
+        size = len(json.dumps(r, separators=(",", ":"), ensure_ascii=False).encode())
+        self.assertGreater(size, 131072)
+        self.assertLessEqual(size, 6 * 65536 + 6 * 128 + 2048)
+
     def test_disconnected(self):
         r = self.run_mcp([self.call_tool(document_id="doc")], False, missing=True)[0]["result"]
         self.assertTrue(r["isError"])

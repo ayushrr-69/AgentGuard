@@ -90,3 +90,32 @@ configuration. No Ollama or external MCP client is needed.
 
 M5B and M5C remain unstarted. External client interoperability and complete
 cross-UID MCP deployment have not been verified.
+
+## Metadata and response boundaries
+
+The [2026-07-28 schema](https://modelcontextprotocol.io/specification/2026-07-28/schema)
+defines optional clientInfo, logLevel and progressToken. The adapter accepts
+clientInfo name, version, title, description, websiteUrl and bounded icons,
+plus the standard log levels and progress tokens. It validates the standard
+roots, sampling, elicitation, experimental and extensions capability shapes.
+Namespaced extension metadata is ignored. Metadata is limited to 8192 serialized
+bytes, with additional string and collection bounds. URLs and icon data are
+never fetched. This adapter sends no progress or log notifications.
+
+Requests are limited to 131072 UTF-8 bytes excluding the newline. Serialized
+responses are separately limited to 396032 bytes excluding the newline.
+The limit allows six JSON bytes per document byte and per correlation-ID byte,
+plus 2048 bytes for the envelope. Document content remains bounded to 65536
+bytes and string IDs to 128 bytes. Successful reads are never truncated.
+An unexpected response overflow returns an internal error with the request ID
+and warns that the operation may have completed.
+
+The stdio loop stops after a failed write or flush, and checks output health
+before reading another request. An operation may already have completed when
+its response is lost. Clients must inspect durable state before deciding
+whether to submit another write. The adapter never retries automatically.
+
+Regression coverage includes MCPStdio.metadata, bad_metadata and max_response,
+and MCPProtocol.ResponseBounds, OutputFailureStopsQueuedDispatch and
+FailedOutputPreventsDispatch. The output-failure test uses the protected
+synthetic gateway and checks that the queued second write is never dispatched.

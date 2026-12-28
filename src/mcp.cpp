@@ -16,7 +16,7 @@ bool only(const Json& value, std::initializer_list<std::string_view> keys) {
     return true;
 }
 Json parse(std::string_view text) {
-    if (text.empty() || text.size() > max_message_bytes || text.find('\0') != text.npos) throw Invalid{};
+    if (text.empty() || text.size() > max_request_bytes || text.find('\0') != text.npos) throw Invalid{};
     std::vector<std::set<std::string>> keys;
     auto callback = [&keys](int depth, Json::parse_event_t event, Json& value) {
         using E = Json::parse_event_t;
@@ -36,11 +36,79 @@ std::string error(const Json& id, int code, const char* message, Json data = nul
     return response.dump();
 }
 bool valid_id(const Json& id) {
-    if (id.is_string()) return !id.get_ref<const std::string&>().empty() && id.get_ref<const std::string&>().size() <= 128;
+    if (id.is_string()) return !id.get_ref<const std::string&>().empty() && id.get_ref<const std::string&>().size() <= max_id_bytes;
     if (id.is_number_unsigned()) return id.get<std::uint64_t>() <= 9007199254740991ULL;
     if (id.is_number_integer()) return id.get<std::int64_t>() >= -9007199254740991LL &&
                                        id.get<std::int64_t>() <= 9007199254740991LL;
     return false;
+}
+bool bounded_string(const Json& value, std::size_t limit = 2048) {
+    return value.is_string() && value.get_ref<const std::string&>().size() <= limit;
+}
+bool object_map(const Json& value) {
+    if (!value.is_object() || value.size() > 32) return false;
+    for (const auto& item : value) if (!item.is_object()) return false;
+    return true;
+}
+bool capabilities_valid(const Json& caps) {
+    if (!only(caps, {"roots", "sampling", "elicitation", "experimental", "extensions"})) return false;
+    if (caps.contains("roots") && (!caps["roots"].is_object() || !caps["roots"].empty())) return false;
+    if (caps.contains("sampling") && !only(caps["sampling"], {"context", "tools"})) return false;
+    if (caps.contains("elicitation") && !only(caps["elicitation"], {"form", "url"})) return false;
+    for (auto key : {"sampling", "elicitation"}) {
+        if (!caps.contains(key)) continue;
+        for (const auto& value : caps[key]) if (!value.is_object()) return false;
+    }
+    for (auto key : {"experimental", "extensions"})
+        if (caps.contains(key) && !object_map(caps[key])) return false;
+    return true;
+}
+bool info_valid(const Json& info) {
+    if (!only(info, {"name", "version", "title", "description", "websiteUrl", "icons"}) ||
+        !info.contains("name") || !bounded_string(info["name"], 256) ||
+        !info.contains("version") || !bounded_string(info["version"], 256)) return false;
+    for (auto key : {"title", "description", "websiteUrl"})
+        if (info.contains(key) && !bounded_string(info[key])) return false;
+    if (info.contains("icons")) {
+        const auto& icons = info["icons"];
+        if (!icons.is_array() || icons.size() > 8) return false;
+        for (const auto& icon : icons) {
+            if (!only(icon, {"src", "mimeType", "sizes", "theme"}) ||
+                !icon.contains("src") || !bounded_string(icon["src"])) return false;
+            if (icon.contains("mimeType") && !bounded_string(icon["mimeType"])) return false;
+            if (icon.contains("theme") && icon["theme"] != "light" && icon["theme"] != "dark") return false;
+            if (icon.contains("sizes")) {
+                if (!icon["sizes"].is_array() || icon["sizes"].size() > 16) return false;
+                for (const auto& size : icon["sizes"]) if (!bounded_string(size, 64)) return false;
+            }
+        }
+    }
+    return true;
+}
+bool metadata_valid(const Json& meta) {
+    if (!meta.is_object() || meta.dump().size() > 8192) return false;
+    constexpr auto version = "io.modelcontextprotocol/protocolVersion";
+    constexpr auto caps = "io.modelcontextprotocol/clientCapabilities";
+    constexpr auto info = "io.modelcontextprotocol/clientInfo";
+    constexpr auto level = "io.modelcontextprotocol/logLevel";
+    if (!meta.contains(version) || !bounded_string(meta[version], 64) ||
+        !meta.contains(caps) || !capabilities_valid(meta[caps]) ||
+        (meta.contains(info) && !info_valid(meta[info]))) return false;
+    if (meta.contains(level)) {
+        const auto& v = meta[level];
+        if (v != "debug" && v != "info" && v != "notice" && v != "warning" && v != "error" &&
+            v != "critical" && v != "alert" && v != "emergency") return false;
+    }
+    if (meta.contains("progressToken") && !bounded_string(meta["progressToken"], 128) &&
+        !meta["progressToken"].is_number()) return false;
+    for (auto it = meta.begin(); it != meta.end(); ++it) {
+        const auto& key = it.key();
+        if (key == version || key == caps || key == info || key == level || key == "progressToken") continue;
+        // Ignore namespaced extension metadata. Never interpret it as authority.
+        const auto slash = key.find('/');
+        if (key.size() > 128 || slash == key.npos || slash == 0 || slash + 1 == key.size()) return false;
+    }
+    return true;
 }
 Json tool_schema(bool write) {
     Json properties{{"document_id", {{"type", "string"}, {"minLength", 1}, {"maxLength", 128}}}};
@@ -56,7 +124,9 @@ Json result_base() {
         {{"name", "AgentGuard"}, {"version", "0.1.0"}}}}}};
 }
 std::string success(const Json& id, Json result) {
-    return Json{{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}}.dump();
+    auto response = Json{{"jsonrpc", "2.0"}, {"id", id}, {"result", std::move(result)}}.dump();
+    if (!response_fits(response.size())) return error(id, -32603, "Response unavailable; operation may have completed");
+    return response;
 }
 }
 std::string handle(std::string_view message, const orchestration::Orchestrator& client) {
@@ -71,20 +141,13 @@ std::string handle(std::string_view message, const orchestration::Orchestrator& 
     if (!request.contains("id")) return {}; // Notifications never invoke tools.
     if (!valid_id(request["id"])) return error(nullptr, -32600, "Invalid Request");
     const auto id = request["id"];
+    try {
     const auto method = request["method"].get<std::string>();
     const Json params = request.contains("params") ? request["params"] : Json::object();
-    if (!params.is_object() || !params.contains("_meta") || !params["_meta"].is_object())
+    if (!params.is_object() || !params.contains("_meta") || !metadata_valid(params["_meta"]))
         return error(id, -32602, "Invalid request metadata");
     const auto& meta = params["_meta"];
     constexpr auto version_key = "io.modelcontextprotocol/protocolVersion";
-    constexpr auto capabilities_key = "io.modelcontextprotocol/clientCapabilities";
-    constexpr auto info_key = "io.modelcontextprotocol/clientInfo";
-    if (!only(meta, {version_key, capabilities_key, info_key}) || !meta.contains(version_key) ||
-        !meta[version_key].is_string() || !meta.contains(capabilities_key) || !only(meta[capabilities_key], {"roots", "sampling", "elicitation", "experimental", "extensions"}) ||
-        (meta.contains(info_key) && (!only(meta[info_key], {"name", "version"}) ||
-         !meta[info_key].contains("name") || !meta[info_key]["name"].is_string() ||
-         !meta[info_key].contains("version") || !meta[info_key]["version"].is_string())))
-        return error(id, -32602, "Invalid request metadata");
     const auto version = meta[version_key].get<std::string>();
     if (version != protocol_version) {
         if (version.size() != 10 || version[4] != '-' || version[7] != '-' ||
@@ -134,24 +197,36 @@ std::string handle(std::string_view message, const orchestration::Orchestrator& 
         ? outcome.content : std::string(orchestration::to_string(outcome.outcome));
     result["content"] = Json::array({{{"type", "text"}, {"text", content}}});
     return success(id, result);
+    } catch (...) {
+        return error(id, -32603, "Internal error; operation may have completed");
+    }
 }
 void serve(std::istream& in, std::ostream& out, const orchestration::Orchestrator& client) {
     std::string line;
     bool oversized = false;
     auto emit = [&] (const std::string& response) {
-        if (!response.empty()) { out << response << '\n' << std::flush; }
+        if (!out) return false;
+        try {
+            if (!response.empty()) { out << response << '\n' << std::flush; }
+            return static_cast<bool>(out);
+        } catch (const std::ios_base::failure&) { return false; }
     };
     char c;
-    while (in.get(c)) {
+    while (out && in.get(c)) {
         if (c == '\n') {
-            if (oversized) emit(error(nullptr, -32700, "Message too large"));
-            else { try { emit(handle(line, client)); } catch (...) { emit(error(nullptr, -32603, "Internal error")); } }
+            if (oversized) { if (!emit(error(nullptr, -32700, "Message too large"))) return; }
+            else {
+                std::string response;
+                try { response = handle(line, client); }
+                catch (...) { response = error(nullptr, -32603, "Internal error"); }
+                if (!emit(response)) return;
+            }
             line.clear(); oversized = false;
         } else if (!oversized) {
-            if (line.size() == max_message_bytes) { oversized = true; line.clear(); }
+            if (line.size() == max_request_bytes) { oversized = true; line.clear(); }
             else line += c;
         }
     }
-    if (oversized || !line.empty()) emit(error(nullptr, -32700, "Incomplete message"));
+    if (out && (oversized || !line.empty())) (void)emit(error(nullptr, -32700, "Incomplete message"));
 }
 }
