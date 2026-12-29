@@ -1,0 +1,147 @@
+# M5C deployment verification proposal
+
+Status is static review pending. No M5C privileged workflow has been run.
+M3D's historical cross-UID evidence covers its own gateway fixture. M5B's
+[SDK evidence](m5b-security-refresh.md) used a same-UID fixture.
+Neither establishes integrated M5C isolation.
+
+## Architecture and identities
+
+The SDK and C++ MCP adapter run together as `ag-m5c-client`. They share
+the client's UID and are not isolated from each other. The adapter reads the
+client's synthetic credential and connects to the protected Unix socket.
+The gateway runs as `ag-m5c-server` and owns policy, the document executor,
+the SQLite ledger and the socket. `ag-m5c-peer` has its own credential and
+is permitted to connect through the client group. Kernel peer identity and
+the credential must both match the gateway's configured principal.
+
+The client can invoke the gateway directly with its own credential. Such
+requests still undergo the same gateway checks. MCP metadata is untrusted
+and cannot select a principal or provide approval authority. A root-owned
+synthetic fixture deliberately exposes the peer token to the client for the
+wrong-UID test. The peer first uses its own token successfully.
+
+| Resource | Owner and mode | Access |
+| --- | --- | --- |
+| Runtime root | root, 0755 | Traverse only |
+| bin and binaries | root, 0755 / 0555 | Read and execute |
+| server, documents, ledger directories | server, 0700 | Server only |
+| Server config, documents, database and lock | server, 0600 | Server only |
+| Client and peer directories | respective UID, 0700 | Own credential only |
+| Credential files | respective UID, 0600 | Own UID only |
+| Socket directory | server:client, 2750 | Server writes, client group traverses |
+| Fixture directory and stolen token | root, 0711 / root:client, 0440 | Client group can read token |
+| Staging directory and scripts | root, 0700 / 0400 | Root only |
+| SDK environment | runner-owned, no group/other writes | Installed by runner, readable by test client |
+
+All three accounts are locked, noninteractive, distinct non-root system
+accounts with private primary groups. Only the peer has the additional client
+group. The launcher clears capabilities and supplementary groups except that
+one membership, sets no-new-privileges, and checks actual UID, GID, groups,
+capability sets and NoNewPrivs. The verifier checks the live gateway and the
+SDK-launched adapter process. Synthetic credentials are generated after
+dropping privileges and delivered by pipe. No credential is passed in argv
+or printed.
+
+UID separation protects these particular filesystem and socket boundaries.
+It does not confine network access, all filesystem paths, processes under
+the same UID, or a compromised gateway, runner or root. The runner and its
+build output are trusted. The gateway UID owns the database and can alter
+its files. This is a synthetic test, not a production deployment recipe.
+
+## Artifact and dependency verification
+
+The proposed workflow builds all binaries as the runner in native Linux
+storage. The runner downloads only the 30 official wheels in the reviewed
+[manifest](m5b-candidate-wheel-manifest.json), verifies each SHA-256 and
+installs offline with the [hash lock](m5b-candidate-requirements.lock).
+It checks pip dependency consistency. No SDK import or installation occurs
+as root. The SDK client checks its installed version and negotiates
+2026-07-28. The SDK environment is writable by the trusted runner, never by
+the synthetic identities.
+
+The staging bootstrap verifies source bytes against the reviewed Git commit's
+SHA-256 before executing them with isolated system Python. The root stage
+copies only bounded, verified source bytes. The installer checks the native
+build directory, file type, ownership, permissions, link count and copied
+binary hashes before installing root-owned binaries. The hashes establish
+identity of the runner's build artifacts. They do not prove the binaries
+are safe. Project binaries execute only after privilege dropping.
+
+## Proposed privileged operations
+
+The exact command construction, including the inline hash-checking Python
+bootstrap and launcher, is in [m5c_hosted.sh](../scripts/m5c_hosted.sh).
+Its inputs are the reviewed commit SHA, profile, runner UID and hashes
+computed from that commit and the build. The proposed root invocations are:
+
+```text
+cat <reviewed-scripts>/m5c_stage.py | /usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B -c <hash-checking-bootstrap> <stage-sha> --source <reviewed-scripts> --owner <runner-uid> --stage-sha <stage-sha> --setup-sha <setup-sha> --verify-sha <verify-sha> --common-sha <common-sha> --client-sha <client-code-sha>
+/usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B -c <verified-launcher> <stage>/m5c_setup.py <setup-sha> <common-sha> provision --build <build> --profile <profile> --owner <runner-uid> --server-sha <server-sha> --client-sha <client-sha> --mcp-sha <mcp-sha>
+/usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B -c <verified-launcher> <stage>/m5c_verify.py <verify-sha> <common-sha> --profile <profile>
+/usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B -c <verified-launcher> <stage>/m5c_setup.py <setup-sha> <common-sha> cleanup
+/usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C /usr/bin/python3 -I -S -B -c <verified-launcher> <stage>/m5c_stage.py <stage-sha> <common-sha> --remove-stage <stage>
+```
+
+The root helper proposes `/usr/sbin/useradd --system --user-group
+--no-create-home --shell /usr/sbin/nologin --password ! --comment <tag>`
+with `--groups ag-m5c-client` for the peer only. Cleanup uses
+`/usr/sbin/userdel <name>` and, if still present and empty,
+`/usr/sbin/groupdel <name>`. The helpers invoke `/usr/bin/setpriv` with
+explicit UID, GID, groups, capability removal and no-new-privileges before
+running system Python checks or project binaries. They use descriptor-relative
+filesystem operations for recorded resources. No sudoers, firewall, global
+kernel settings or services are changed.
+
+## Verification checklist
+
+| ID | Proposed evidence |
+| --- | --- |
+| M5C-01 | Account database checks and live process UID, GID, capabilities and NoNewPrivs |
+| M5C-02 | SDK discovery and both tools over the C++ stdio adapter |
+| M5C-03 | Exact document bytes, action digests, dispatch and reservation bindings, audit and balances |
+| M5C-04 | Restricted read and write denied, documents and execution state unchanged |
+| M5C-05 | Pending approval bound to the intended action, no dispatch |
+| M5C-06 | Budget rejection after public document budget is exhausted |
+| M5C-07 | Administrator metadata denied peer access, forged arguments rejected |
+| M5C-08 | Peer token works under peer UID and fails under client UID |
+| M5C-09 | Both UIDs denied direct access to protected files, lock and live journal |
+| M5C-10 | Root-owned executable hashes and permissions checked, write denied |
+| M5C-11 | Malformed, duplicate and unsupported requests produce no dispatch |
+| M5C-12 | Restart and direct replay of the actual gateway request ID rejected |
+| M5C-13 | Lost stdout after a write, queued second write cannot execute |
+| M5C-14 | Processes stopped and recorded resources removed, absence checked |
+
+## Failure and cleanup
+
+The root-owned manifest records intent before each creation and records
+completed identities and inode metadata. Cleanup requires the ready state,
+matching accounts and resource inventory, and no remaining test processes.
+It freezes recorded directories, removes only matching entries, and checks
+account and group identities before deletion. Unexpected entries, changed
+ownership, interrupted provisioning or ambiguous accounts cause refusal.
+Linux account creation is not transactional. A failed provision or cleanup
+leaves the stage and manifest for manual inspection on the disposable runner.
+No automatic recursive deletion or guessing is permitted. Preserve failure
+logs without credentials. Discard the hosted runner after inspection.
+
+## Workflow authorization
+
+The [manual workflow](../.github/workflows/m5c-isolation.yml) is restricted
+to this repository's master ref, the exact supplied SHA and an affirmative
+authorization input. It requires the `m5c-privileged` environment. Configure
+required reviewers and deployment branch restrictions before any future run.
+The workflow file alone cannot enforce that reviewers are configured.
+After independent static review, a separately authorized owner may merge
+the exact reviewed proposal and authorize the workflow on its exact master
+SHA. Do not dispatch from a pull request or a review branch. Inspect all
+three jobs and cleanup logs after authorization. No environment settings
+were changed for this proposal.
+
+## Nonprivileged verification
+
+The six synthetic provisioning checks passed. Python, Bash and YAML syntax
+and workflow gate checks passed. Debug, ASan/UBSan and TSan each passed
+245/245 local CTest entries. The TSan run used process-local `setarch -R`.
+No accounts were created, no privileged commands were executed, and the
+cross-UID acceptance checklist remains unverified until hosted authorization.
