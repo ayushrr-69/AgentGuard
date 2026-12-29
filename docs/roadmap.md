@@ -30,3 +30,7 @@ M4C is independently accepted. M5A adds the pinned stdio MCP adapter. M5B verifi
 M5A implements the [pinned stdio adapter](m5-mcp.md). M5B covers actual
 external client interoperability. M5C covers deployment and integrated
 security verification. Both later stages remain unstarted.
+
+## M5A closure
+
+Independent review approved [89b8a14](https://github.com/ayushrr-69/AgentGuard/commit/89b8a14a5eab345134c344023bed02ea579c33c8). M5B verifies a real external MCP client. M5C remains reserved for integrated deployment isolation.

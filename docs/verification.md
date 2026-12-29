@@ -399,3 +399,7 @@ execution_succeeded with mask 31. Mask bits 1,2,4,8,16 mean policy evaluation,
 before authorization commit, after intent commit, after execution and after
 outcome commit respectively. No failure was reproduced. The diagnostics
 can affect scheduling and do not establish reliability on every host.
+
+## M5A closure
+
+Independent review approved [89b8a14](https://github.com/ayushrr-69/AgentGuard/commit/89b8a14a5eab345134c344023bed02ea579c33c8) after [ordinary CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/52345149454) passed 243/243 in all three profiles. The original [ASan failure](https://github.com/ayushrr-69/AgentGuard/actions/runs/52285699968/job/161696552175), retry and bounded investigation remain recorded above. Its root cause remains unconfirmed.
