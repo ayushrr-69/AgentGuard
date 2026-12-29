@@ -5,6 +5,40 @@ M3D's historical cross-UID evidence covers its own gateway fixture. M5B's
 [SDK evidence](m5b-security-refresh.md) used a same-UID fixture.
 Neither establishes integrated M5C isolation.
 
+## Focused correction evidence
+
+The verifier entrypoint now follows `server_process`. A dependency-free AST
+regression checks entrypoint ordering across the M5C Python scripts without
+running their privileged entrypoints.
+
+The synthetic agent has four budget units. Public retains its separate
+two-unit limit and the loss document now permits two writes. The verifier
+checks the explicit allow rule and budget headroom before the queued writes,
+then checks that headroom remains after the first write. The client closes
+the response pipe and submits the two frames once. The verifier requires
+exactly one confirmed dispatch, reservation, replay claim and matching
+audit events, plus the first document content and no second effect.
+Regression checks reject exhausted headroom, duplicate effects and missing
+allow rules. This evidence remains a proposed cross-UID check.
+
+Both caller identities now probe every synthetic document, both configuration
+files, the database and lock, and all three binaries. The live journal is
+checked separately. Root-side metadata checks precede the probes. Binaries
+are intentionally readable and executable, while write, rename, replacement
+and deletion must fail. Replacement probes use disposable caller-owned files.
+The SDK and its interpreter are checked for actual execution, readable
+artifacts and non-writable files and ancestors under both identities.
+An additional direct request with the client's valid credential targets the
+restricted document and must produce a policy denial without execution state
+changes. The final ledger expects four denial audit events.
+
+Focused correction files are `scripts/m5c_verify.py`,
+`scripts/m5c_setup.py`, `scripts/m5c_client.py`,
+`tests/m5c_provisioning_test.py` and this document.
+The existing CTest entry contains 13 passing nonprivileged checks.
+Debug, ASan/UBSan and TSan each passed 245/245 with exit code 0.
+Python, Bash and YAML checks passed. No privileged verification was run.
+
 ## Architecture and identities
 
 The SDK and C++ MCP adapter run together as `ag-m5c-client`. They share
@@ -140,7 +174,7 @@ were changed for this proposal.
 
 ## Nonprivileged verification
 
-The six synthetic provisioning checks passed. Python, Bash and YAML syntax
+The 13 synthetic provisioning checks passed. Python, Bash and YAML syntax
 and workflow gate checks passed. Debug, ASan/UBSan and TSan each passed
 245/245 local CTest entries. The TSan run used process-local `setarch -R`.
 No accounts were created, no privileged commands were executed, and the

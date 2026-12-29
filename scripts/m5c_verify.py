@@ -167,6 +167,28 @@ def check_protected_file(path, server, expected=None):
         c.require(c.metadata(info) == expected, "protected file changed")
 
 
+def recorded_file(root, manifest, path):
+    parent, name = path.split("/")
+    fd = os.open(parent, c.DIR_FLAGS, dir_fd=root)
+    try:
+        c.require(c.metadata(os.fstat(fd)) == manifest["resources"][parent], "protected directory changed")
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        c.require(c.stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and
+                  c.metadata(info) == manifest["resources"][path], "protected file changed")
+    finally:
+        os.close(fd)
+
+
+def protected_paths(root, manifest, other):
+    files = ["documents/" + name + ".txt" for name in ("public", "restricted", "reviewed", "peer", "loss")]
+    files += ["server/config.json", "server/invalid.json", "ledger/ledger.db",
+              "ledger/ledger.db.gateway-lock", other + "/credential"]
+    binaries = ["bin/" + name for name in ("agentguard_server", "agentguard_client", "agentguard_mcp_server")]
+    for path in files + binaries:
+        recorded_file(root, manifest, path)
+    return [(c.BASE + "/" + p, False) for p in files] + [(c.BASE + "/" + p, True) for p in binaries]
+
+
 LEDGER = r"""
 import json, sqlite3, sys
 db = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True, timeout=2)
@@ -201,47 +223,70 @@ db.close()
 """
 
 DIRECT_DENIAL = r"""
-import errno, os, sys
-base, other, pid = sys.argv[1:]
-paths = ["documents/public.txt", "server/config.json", "ledger/ledger.db",
-         "ledger/ledger.db.gateway-lock", other + "/credential"]
-ops = []
-for name in paths:
-    path = base + "/" + name
-    ops.extend([lambda p=path: os.open(p, os.O_RDONLY),
-                lambda p=path: os.open(p, os.O_WRONLY),
-                lambda p=path: os.rename(p, p + ".moved"),
-                lambda p=path: os.unlink(p)])
-ops += [lambda: os.open(base + "/bin/agentguard_mcp_server", os.O_WRONLY),
-        lambda: os.kill(int(pid), 0),
-        lambda: os.open("/proc/" + pid + "/mem", os.O_RDONLY)]
-for op in ops:
-    try: value = op()
-    except OSError as e:
-        if e.errno not in (errno.EACCES, errno.EPERM): sys.exit(1)
-    else:
-        if isinstance(value, int): os.close(value)
-        sys.exit(1)
-"""
-
-JOURNAL_DENIAL = r"""
-import errno, os, sys
-path, own = sys.argv[1:]
+import errno, json, os, sys
+paths, own, pid = json.loads(sys.argv[1]), sys.argv[2], sys.argv[3]
 source = own + "/.m5c-probe"
 fd = os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
 os.close(fd)
 try:
-    for op in (lambda: os.open(path, os.O_RDONLY), lambda: os.open(path, os.O_WRONLY),
-               lambda: os.rename(path, path + ".moved"), lambda: os.replace(source, path),
-               lambda: os.unlink(path)):
+    def denied(op):
         try: value = op()
         except OSError as e:
             if e.errno not in (errno.EACCES, errno.EPERM): sys.exit(1)
         else:
             if isinstance(value, int): os.close(value)
             sys.exit(1)
+    for path, readable in paths:
+        if readable:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            os.close(fd)
+            if not os.access(path, os.X_OK): sys.exit(1)
+        else:
+            denied(lambda: os.open(path, os.O_RDONLY | os.O_NOFOLLOW))
+        for op in (lambda: os.open(path, os.O_WRONLY | os.O_NOFOLLOW),
+                   lambda: os.rename(path, path + ".moved"), lambda: os.replace(source, path),
+                   lambda: os.unlink(path)):
+            denied(op)
+    if pid:
+        denied(lambda: os.kill(int(pid), 0))
+        denied(lambda: os.open("/proc/" + pid + "/mem", os.O_RDONLY))
 finally:
     if os.path.exists(source): os.unlink(source)
+"""
+
+SDK_ACCESS = r"""
+import importlib.metadata, os, stat, sys
+owner = int(sys.argv[1])
+root = os.path.abspath(sys.prefix)
+if root == sys.base_prefix or not os.access(sys.executable, os.X_OK): sys.exit(1)
+def check(path, directory=False):
+    s = os.stat(path)
+    if (s.st_uid not in (0, owner) or s.st_mode & 0o022 or os.access(path, os.W_OK)
+            or not os.access(path, os.R_OK) or (directory and not stat.S_ISDIR(s.st_mode))
+            or (directory and not os.access(path, os.X_OK))
+            or (not directory and not stat.S_ISREG(s.st_mode))):
+        sys.exit(1)
+    if os.path.islink(path):
+        target = os.path.realpath(path)
+        if not (target.startswith(root + "/") or target == "/usr/bin/python3.10"):
+            sys.exit(1)
+parent = root
+while True:
+    check(parent, True)
+    if parent == "/": break
+    parent = os.path.dirname(parent)
+def fail(error):
+    raise error
+for directory, dirs, files in os.walk(root, onerror=fail, followlinks=False):
+    check(directory, True)
+    for name in dirs:
+        check(os.path.join(directory, name), True)
+    for name in files:
+        check(os.path.join(directory, name))
+import mcp, mcp_types, pip
+if (importlib.metadata.version("mcp") != "2.3.0" or importlib.metadata.version("mcp-types") != "2.3.0"
+        or importlib.metadata.version("pip") != "26.3.1"):
+    sys.exit(1)
 """
 
 
@@ -255,6 +300,81 @@ def action_digest(subject, tool, document, content=None):
     return hashlib.sha256(b"".join(len(s).to_bytes(4, "big") + s for s in parts)).hexdigest()
 
 
+def require_loss_capacity(data):
+    # Both queued writes have the same policy resource and each costs one unit.
+    accounts = {tuple(row[:4]): row[4:] for row in data["accounts"]}
+    c.require(len(accounts) == len(data["accounts"]), "duplicate budget account")
+    for key in ((1, "local", "agent", ""), (2, "", "", "loss")):
+        c.require(key in accounts, "missing loss budget account")
+        limit, spent, reserved = accounts[key]
+        c.require(limit - spent - reserved >= 1, "queued write lacks budget headroom")
+
+
+def require_loss_policy(policy, budget):
+    matches = [r for r in policy["rules"] if
+               r["principal"] == {"issuer": "local", "subject": "agent"} and
+               r["tool_id"] == "document.write" and r["action_id"] == "write" and
+               r["resource"] == {"type": "document_id", "id": "loss"}]
+    c.require(len(matches) == 1 and matches[0]["effect"] == "allow" and
+              "loss" in budget["permitted_documents"], "queued writes not explicitly permitted")
+
+
+POLICY_VIEW = r"""
+import json, sys
+with open(sys.argv[1], "rb") as f:
+    raw = f.read(1048577)
+if len(raw) > 1048576: sys.exit(1)
+config = json.loads(raw)
+print(json.dumps({"policy": config["policy"], "budget": config["budget"]}))
+"""
+
+
+def verify_loss_transition(before, after):
+    """Require exactly one completed write and enough capacity for the second."""
+    from collections import Counter
+    require_loss_capacity(before)
+    require_loss_capacity(after)
+    expected_accounts = []
+    for row in before["accounts"]:
+        row = list(row)
+        if tuple(row[:4]) in ((1, "local", "agent", ""), (2, "", "", "loss")):
+            row[5] += 1
+        expected_accounts.append(tuple(row))
+    c.require(Counter(map(tuple, after["accounts"])) == Counter(expected_accounts), "loss accounting mismatch")
+    additions = {}
+    for table, count in (("claims", 1), ("reservations", 1), ("intents", 1), ("approvals", 0), ("audit", 5)):
+        old, new = Counter(map(tuple, before[table])), Counter(map(tuple, after[table]))
+        c.require(not (old - new), "loss removed durable records")
+        additions[table] = new - old
+        c.require(sum(additions[table].values()) == count, "unexpected loss " + table)
+    claim = next(iter(additions["claims"]))
+    issuer, subject, request, digest, claimed = claim
+    c.require((issuer, subject, digest, claimed) ==
+              ("local", "agent", action_digest("agent", "write", "loss", "Lost response synthetic"), 1)
+              and re.fullmatch("turn-[0-9a-f]{32}", request), "loss claim mismatch")
+    rid, ri, rs, rr, rd, doc, state = next(iter(additions["reservations"]))
+    c.require((ri, rs, rr, rd, doc, state) == (issuer, subject, request, digest, "loss", 2),
+              "loss reservation mismatch")
+    iid, reservation, ii, ins, ir, ih, state = next(iter(additions["intents"]))
+    c.require((reservation, ii, ins, ir, ih, state) == (rid, issuer, subject, request, digest, 2),
+              "loss dispatch mismatch")
+    c.require(additions["audit"] == Counter(((iid, 1, 1), (iid, 2, 4), (iid, 3, 5),
+                                            (rid, 5, 9), (rid, 6, 10))), "loss audit mismatch")
+
+
+def verify_denial_transition(before, after):
+    from collections import Counter
+    for table in ("accounts", "claims", "reservations", "intents", "approvals"):
+        c.require(Counter(map(tuple, before[table])) == Counter(map(tuple, after[table])),
+                  "denial changed " + table)
+    old, new = Counter(map(tuple, before["audit"])), Counter(map(tuple, after["audit"]))
+    delta = new - old
+    c.require(not (old - new) and sum(delta.values()) == 1 and
+              next(iter(delta))[1:] == (1, 2), "denial audit mismatch")
+    correlation = next(iter(delta))[0]
+    c.require(not any(row[0] == correlation for row in old), "reused denial correlation")
+
+
 def verify_ledger(data):
     from collections import Counter
     expected = {
@@ -264,10 +384,10 @@ def verify_ledger(data):
         ("local", "peer", action_digest("peer", "read", "peer")): ("peer", "peer-fixture"),
     }
     accounts = {
-        (1, "local", "agent", "", 3, 3, 0), (1, "local", "peer", "", 1, 1, 0),
+        (1, "local", "agent", "", 4, 3, 0), (1, "local", "peer", "", 1, 1, 0),
         (2, "", "", "public", 2, 2, 0), (2, "", "", "peer", 2, 1, 0),
         (2, "", "", "restricted", 1, 0, 0), (2, "", "", "reviewed", 1, 0, 0),
-        (2, "", "", "loss", 1, 1, 0),
+        (2, "", "", "loss", 2, 1, 0),
     }
     c.require(len(data["accounts"]) == len(accounts) and set(map(tuple, data["accounts"])) == accounts,
               "account mismatch")
@@ -293,7 +413,7 @@ def verify_ledger(data):
               and claims.get((issuer, subject, request)) == (digest, 0), "approval binding mismatch")
     events[(aid, 1, 3)] += 1
     denied = [e for e in data["audit"] if e[1:] == [1, 2]]
-    c.require(len(denied) == 3 and len({e[0] for e in denied}) == 3, "denial audit mismatch")
+    c.require(len(denied) == 4 and len({e[0] for e in denied}) == 4, "denial audit mismatch")
     c.require(Counter(tuple(e) for e in data["audit"] if e[1:] != [1, 2]) == events, "audit mismatch")
     return next(r for _, _, i, s, r, d, _ in data["intents"]
                 if (i, s, d) == ("local", "agent", action_digest("agent", "read", "public")))
@@ -340,6 +460,9 @@ def main(profile):
             return run_process(c.user_command(accounts, name, args, profile), data, profile, allowed)
         for name in c.NAMES:
             run(name, ["/usr/bin/python3", "-I", "-S", "-B", "-c", "pass"])
+        for name in c.NAMES[1:]:
+            result = run(name, [sdk_python, "-I", "-B", "-c", SDK_ACCESS, str(manifest["build_owner"])])
+            c.require(not result.stdout, "unexpected SDK access output")
         def sdk_call(scenario):
             args = [sdk_python, "-I", "-B", "-c", client_code,
                     c.BASE, str(server["uid"]), profile, scenario]
@@ -379,10 +502,10 @@ def main(profile):
         with server_process(accounts, [executable, config], profile) as proc:
             check_process(proc.pid, server, [])
             for name, other in ((c.NAMES[1], "peer"), (c.NAMES[2], "client")):
-                for path, key in ((db, "ledger/ledger.db"), (db + ".gateway-lock", "ledger/ledger.db.gateway-lock")):
-                    check_protected_file(path, server, manifest["resources"][key])
+                paths = protected_paths(root, manifest, other)
+                own = "client" if name == c.NAMES[1] else "peer"
                 run(name, ["/usr/bin/python3", "-I", "-S", "-B", "-c", DIRECT_DENIAL,
-                           c.BASE, other, str(proc.pid)])
+                           json.dumps(paths), c.BASE + "/" + own, str(proc.pid)])
             sdk_call("discovery")
             sdk_call("read")
             sdk_call("write")
@@ -398,12 +521,22 @@ def main(profile):
                           "rejected request changed execution state")
                 if scenario in ("budget", "malformed"):
                     c.require(before == after, "rejected request changed ledger")
+            before = ledger()
+            denied = direct(c.NAMES[1], "client", "read", "restricted", "direct-restricted", allowed=(3,))
+            c.require(denied.stdout == b"policy_denied\n", "direct policy denial failed")
+            verify_denial_transition(before, ledger())
+            c.require(docs() == expected, "direct denial changed documents")
             peer = direct(c.NAMES[2], "peer", "read", "peer", "peer-fixture")
             c.require(peer.stdout == b"execution_succeeded\nPeer original\n", "peer credential validation failed")
             before = ledger()
             sdk_call("wrong-peer")
             c.require(ledger() == before and docs() == expected, "wrong-peer request changed state")
+            view = run(c.NAMES[0], ["/usr/bin/python3", "-I", "-S", "-B", "-c", POLICY_VIEW, config])
+            policy = json.loads(view.stdout)
+            require_loss_policy(policy["policy"], policy["budget"])
+            before_loss = ledger()
             sdk_call("lost")
+            verify_loss_transition(before_loss, ledger())
             record_document("loss", b"Lost response synthetic")
             expected["loss"] = b"Lost response synthetic"
             c.require(docs() == expected, "lost response caused unexpected effects")
@@ -425,8 +558,8 @@ def main(profile):
                     check_protected_file(path, server, manifest["resources"]["ledger/ledger.db.gateway-lock"]
                                          if path.endswith(".gateway-lock") else None)
                     for name, directory in ((c.NAMES[1], "client"), (c.NAMES[2], "peer")):
-                        run(name, ["/usr/bin/python3", "-I", "-S", "-B", "-c", JOURNAL_DENIAL,
-                                   path, c.BASE + "/" + directory])
+                        run(name, ["/usr/bin/python3", "-I", "-S", "-B", "-c", DIRECT_DENIAL,
+                                   json.dumps([(path, False)]), c.BASE + "/" + directory, ""])
                 _, errors = proc_journal.communicate(b"x", timeout=10)
                 c.check_result(proc_journal.returncode, errors)
             finally:
@@ -438,13 +571,6 @@ def main(profile):
         print("M5C synthetic cross-UID checks passed")
     finally:
         os.close(root)
-
-
-if __name__ == "__main__":
-    c.stage_guard(__file__)
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--profile", choices=tuple(c.PROFILE_ENVS), required=True)
-    main(parser.parse_args().profile)
 
 
 @contextmanager
@@ -475,3 +601,10 @@ def server_process(accounts, args, profile):
                     print("server: " + c.diagnostic(detail), file=sys.stderr)
             else:
                 c.check_result(code, detail)
+
+
+if __name__ == "__main__":
+    c.stage_guard(__file__)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--profile", choices=tuple(c.PROFILE_ENVS), required=True)
+    main(parser.parse_args().profile)

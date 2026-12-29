@@ -220,9 +220,9 @@ def provision(args):
                      rule("loss", "allow", "agent", "document.write", "write", "loss")]
             config = {"socket_path": c.BASE + "/socket/gateway.sock", "storage_path": c.BASE + "/documents",
                       "database_path": c.BASE + "/ledger/ledger.db",
-                      "budget": {"principals": [{"issuer": "local", "subject": s, "limit": 3 if s == "agent" else 1}
+                      "budget": {"principals": [{"issuer": "local", "subject": s, "limit": 4 if s == "agent" else 1}
                                                  for s in ("agent", "peer")],
-                                 "documents": [{"id": n, "limit": 2 if n in ("public", "peer") else 1}
+                                 "documents": [{"id": n, "limit": 2 if n in ("public", "peer", "loss") else 1}
                                                for n in ("public", "restricted", "reviewed", "peer", "loss")],
                                  "permitted_documents": ["public", "restricted", "reviewed", "peer", "loss"]},
                       "documents": [{"id": n, "filename": n + ".txt"} for n in ("public", "restricted", "reviewed", "peer", "loss")],

@@ -22,6 +22,12 @@ def frame(method, params, number):
         **params}}, separators=(",", ":")).encode() + b"\n"
 
 
+def loss_frames():
+    return b"".join(frame("tools/call", {"name": "document.write",
+                     "arguments": {"document_id": "loss", "content": content}}, i)
+                     for i, content in enumerate(("Lost response synthetic", "Must not execute"), 1))
+
+
 def read_exact(sock, size):
     result = bytearray()
     while len(result) < size:
@@ -93,9 +99,7 @@ def main():
             check([json.loads(line)["error"]["code"] for line in p.stdout.splitlines()]
                   == [-32602, -32602, -32700])
         else:
-            frames = b"".join(frame("tools/call", {"name": "document.write",
-                      "arguments": {"document_id": "loss", "content": content}}, i)
-                      for i, content in enumerate(("Lost response synthetic", "Must not execute"), 1))
+            frames = loss_frames()
             p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             p.stdout.close()
             try:

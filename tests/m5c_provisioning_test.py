@@ -1,19 +1,153 @@
 """Unprivileged synthetic checks for the proposed M5C provisioning."""
 import copy
+import ast
 import json
 import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from scripts import m5c_common as c
+from scripts import m5c_client as client
 from scripts import m5c_prepare_sdk as sdk
 from scripts import m5c_verify as verify
 
 
+def check_entrypoint_order(source):
+    tree = ast.parse(source)
+    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    launchers = {"main", "provision", "cleanup", "remove_stage"}
+    for node in tree.body:
+        if not isinstance(node, ast.If):
+            continue
+        if ast.dump(node.test) != ast.dump(ast.parse('__name__ == "__main__"', mode="eval").body):
+            continue
+        calls = {n.func.id for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        if calls & launchers and any(isinstance(n, definitions) and n.lineno > node.lineno for n in tree.body):
+            raise AssertionError("entrypoint precedes a required definition")
+
+
 class M5CValidation(unittest.TestCase):
+    def test_entrypoint_order(self):
+        scripts = pathlib.Path(__file__).resolve().parents[1] / "scripts"
+        for path in scripts.glob("m5c_*.py"):
+            with self.subTest(script=path.name):
+                check_entrypoint_order(path.read_text())
+        with self.assertRaises(AssertionError):
+            check_entrypoint_order('if __name__ == "__main__":\n    main()\ndef helper():\n    pass\n')
+
+    def test_embedded_unprivileged_checks_parse(self):
+        for source in (verify.DIRECT_DENIAL, verify.SDK_ACCESS, verify.POLICY_VIEW, verify.LEDGER, verify.JOURNAL):
+            ast.parse(source)
+
+    def test_loss_cannot_be_masked_by_budget(self):
+        before = {"accounts": [[1, "local", "agent", "", 4, 2, 0],
+                               [2, "", "", "loss", 2, 0, 0], [2, "", "", "public", 2, 2, 0]],
+                  "claims": [], "reservations": [], "intents": [], "approvals": [], "audit": []}
+        after = copy.deepcopy(before)
+        after["accounts"][0][5] = 3
+        after["accounts"][1][5] = 1
+        digest = verify.action_digest("agent", "write", "loss", "Lost response synthetic")
+        request = "turn-" + "a" * 32
+        after["claims"] = [["local", "agent", request, digest, 1]]
+        after["reservations"] = [["r", "local", "agent", request, digest, "loss", 2]]
+        after["intents"] = [["i", "r", "local", "agent", request, digest, 2]]
+        after["audit"] = [["i", 1, 1], ["i", 2, 4], ["i", 3, 5], ["r", 5, 9], ["r", 6, 10]]
+        verify.verify_loss_transition(before, after)
+        for row in (0, 1):
+            exhausted = copy.deepcopy(after)
+            exhausted["accounts"][row][4] = exhausted["accounts"][row][5]
+            with self.assertRaises(RuntimeError):
+                verify.verify_loss_transition(before, exhausted)
+        duplicated = copy.deepcopy(after)
+        duplicated["accounts"][0][5] = 4
+        duplicated["accounts"][1][5] = 2
+        duplicated["intents"].append(["i2", "r2", "local", "agent", "turn-" + "b"*32, "other", 2])
+        with self.assertRaises(RuntimeError):
+            verify.verify_loss_transition(before, duplicated)
+        frames = [json.loads(line) for line in client.loss_frames().splitlines()]
+        self.assertEqual([f["params"]["name"] for f in frames], ["document.write"] * 2)
+        self.assertEqual([f["params"]["arguments"]["document_id"] for f in frames], ["loss"] * 2)
+        self.assertNotEqual(frames[0]["params"]["arguments"]["content"], frames[1]["params"]["arguments"]["content"])
+
+    def test_loss_policy_requires_explicit_allow(self):
+        rule = {"principal": {"issuer": "local", "subject": "agent"}, "tool_id": "document.write",
+                "action_id": "write", "resource": {"type": "document_id", "id": "loss"}, "effect": "allow"}
+        budget = {"permitted_documents": ["loss"]}
+        verify.require_loss_policy({"rules": [rule]}, budget)
+        for rules in ([], [dict(rule, effect="deny")], [rule, dict(rule, effect="deny")]):
+            with self.assertRaises(RuntimeError):
+                verify.require_loss_policy({"rules": rules}, budget)
+        with self.assertRaises(RuntimeError):
+            verify.require_loss_policy({"rules": [rule]}, {"permitted_documents": []})
+
+    def test_direct_denial_requires_only_a_denial_audit(self):
+        before = {"accounts": [[1, "local", "agent", "", 4, 2, 0]], "claims": [],
+                  "reservations": [], "intents": [], "approvals": [], "audit": []}
+        after = copy.deepcopy(before)
+        after["audit"].append(["denied", 1, 2])
+        verify.verify_denial_transition(before, after)
+        for table, row in (("claims", ["unexpected"]), ("intents", ["unexpected"]),
+                           ("audit", ["unexpected", 1, 1])):
+            bad = copy.deepcopy(after)
+            bad[table].append(row)
+            with self.assertRaises(RuntimeError):
+                verify.verify_denial_transition(before, bad)
+
+    def test_protected_inventory_rejects_symlinks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            resources = {}
+            for parent in ("documents", "server", "ledger", "client", "bin"):
+                (root / parent).mkdir()
+                resources[parent] = c.metadata((root / parent).stat())
+            names = ["documents/" + x + ".txt" for x in ("public", "restricted", "reviewed", "peer", "loss")]
+            names += ["server/config.json", "server/invalid.json", "ledger/ledger.db",
+                      "ledger/ledger.db.gateway-lock", "client/credential"]
+            names += ["bin/" + x for x in ("agentguard_server", "agentguard_client", "agentguard_mcp_server")]
+            for name in names:
+                (root / name).write_bytes(b"synthetic")
+                resources[name] = c.metadata((root / name).stat())
+            fd = os.open(root, c.DIR_FLAGS)
+            try:
+                with patch.object(c, "BASE", temp):
+                    paths = verify.protected_paths(fd, {"resources": resources}, "client")
+                    self.assertEqual(len(paths), len(names))
+                    self.assertEqual(sum(readable for _, readable in paths), 3)
+                    (root / names[0]).unlink()
+                    (root / names[0]).symlink_to(root / names[1])
+                    with self.assertRaises(RuntimeError):
+                        verify.protected_paths(fd, {"resources": resources}, "client")
+            finally:
+                os.close(fd)
+
+    def test_access_probe_rejects_missing_paths(self):
+        if os.geteuid() == 0:
+            self.skipTest("root bypasses synthetic permission checks")
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            protected, own = root / "protected", root / "own"
+            protected.mkdir()
+            own.mkdir()
+            binary = protected / "binary"
+            binary.write_bytes(b"synthetic")
+            binary.chmod(0o500)
+            protected.chmod(0o500)
+            try:
+                def probe(path):
+                    return subprocess.run([sys.executable, "-I", "-S", "-B", "-c", verify.DIRECT_DENIAL,
+                                           json.dumps([(str(path), True)]), str(own), ""],
+                                          capture_output=True, timeout=10).returncode
+                self.assertEqual(probe(binary), 0)
+                self.assertNotEqual(probe(protected / "missing"), 0)
+                self.assertEqual(list(own.iterdir()), [])
+            finally:
+                protected.chmod(0o700)
+
     def test_resource_layout_and_corruption(self):
         accounts = {name: {"uid": 1000+i, "gid": 2000+i} for i, name in enumerate(c.NAMES)}
         resources = {p: dict(zip(("uid", "gid", "mode", "type"), values), dev=1, ino=i+1)
@@ -66,10 +200,10 @@ class M5CValidation(unittest.TestCase):
                                   "approvals": [], "audit": []})
 
     def test_exact_ledger_bindings(self):
-        data = {"accounts": [[1, "local", "agent", "", 3, 3, 0], [1, "local", "peer", "", 1, 1, 0],
+        data = {"accounts": [[1, "local", "agent", "", 4, 3, 0], [1, "local", "peer", "", 1, 1, 0],
                  [2, "", "", "public", 2, 2, 0], [2, "", "", "peer", 2, 1, 0],
                  [2, "", "", "restricted", 1, 0, 0], [2, "", "", "reviewed", 1, 0, 0],
-                 [2, "", "", "loss", 1, 1, 0]],
+                 [2, "", "", "loss", 2, 1, 0]],
                 "claims": [], "reservations": [], "intents": [], "approvals": [], "audit": []}
         cases = [("agent", "read", "public", None), ("agent", "write", "public", "Updated synthetic document"),
                  ("agent", "write", "loss", "Lost response synthetic"), ("peer", "read", "peer", None)]
@@ -86,7 +220,8 @@ class M5CValidation(unittest.TestCase):
         request = "turn-" + "a" * 32
         data["claims"].append(["local", "agent", request, digest, 0])
         data["approvals"].append(["approval", "local", "agent", request, digest, 1, "", ""])
-        data["audit"].extend([["approval", 1, 3], ["denied1", 1, 2], ["denied2", 1, 2], ["denied3", 1, 2]])
+        data["audit"].extend([["approval", 1, 3], ["denied1", 1, 2], ["denied2", 1, 2],
+                              ["denied3", 1, 2], ["denied4", 1, 2]])
         self.assertEqual(verify.verify_ledger(data), "turn-" + "0" * 32)
         for table, column, value in (("intents", 6, 1), ("reservations", 5, "peer"),
                                      ("approvals", 5, 2), ("claims", 4, 0)):
