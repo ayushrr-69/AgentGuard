@@ -29,7 +29,7 @@ M4C is independently accepted. M5A adds the pinned stdio MCP adapter. M5B verifi
 
 M5A implements the [pinned stdio adapter](m5-mcp.md). M5B covers actual
 external client interoperability. M5C covers deployment and integrated
-security verification. Both later stages remain unstarted.
+security verification.
 
 ## M5A closure
 
@@ -40,4 +40,11 @@ Independent review approved [89b8a14](https://github.com/ayushrr-69/AgentGuard/c
 The [historical SDK evidence](m5b-interoperability.md) records SDK 2.0.0.
 The [security refresh](m5b-security-refresh.md) records 12 scenarios using
 SDK 2.3.0 and the strengthened ledger checks. M5B awaits independent
-review. M5C remains unstarted.
+review.
+
+## M5B closure
+
+Independent review approved [c8d903a](https://github.com/ayushrr-69/AgentGuard/commit/c8d903a25e3846d3c007cd9a5c80679eeca2e40f)
+after [ordinary CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/52455197724)
+passed 244/244 in all three profiles. The historical and refreshed SDK
+evidence remain separate. M5C covers integrated deployment isolation.

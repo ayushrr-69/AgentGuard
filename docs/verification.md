@@ -415,3 +415,11 @@ The [refreshed environment](m5b-security-refresh.md) uses SDK 2.3.0 and
 pip 26.3.1. All 12 scenarios passed, the installed dependency scan returned
 zero matches, and local Debug, ASan/UBSan and TSan each passed 244/244.
 Historical SDK evidence and advisories remain separately recorded.
+
+## M5B closure
+
+Independent review approved [c8d903a](https://github.com/ayushrr-69/AgentGuard/commit/c8d903a25e3846d3c007cd9a5c80679eeca2e40f).
+[Run 52455197724](https://github.com/ayushrr-69/AgentGuard/actions/runs/52455197724)
+passed 244/244 in Debug, ASan/UBSan and TSan. The separate local SDK 2.3.0
+stdio run passed 12/12 scenarios. The SDK 2.0.0 evidence and advisories
+remain historical. M5C integrated cross-UID verification is pending.
