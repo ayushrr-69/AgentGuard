@@ -1,0 +1,27 @@
+[
+  [
+    "pip",
+    [
+      "GHSA-58qw-9mgm-455v",
+      "GHSA-6vgw-5pg2-w6jp",
+      "GHSA-jp4c-xjxw-mgf9",
+      "GHSA-qwm4-qh6w-59xr",
+      "GHSA-wf93-45jw-7689",
+      "PYSEC-2026-1796",
+      "PYSEC-2026-196",
+      "PYSEC-2026-2875",
+      "PYSEC-2026-2876",
+      "PYSEC-2026-3721"
+    ]
+  ],
+  [
+    "mcp",
+    [
+      "GHSA-5h93-6whr-6q8j",
+      "GHSA-84m7-p3x7-pcfv",
+      "GHSA-qx49-fqc8-xw99",
+      "GHSA-rwrf-2pqf-9j8j",
+      "GHSA-w4fh-qvv9-3v23"
+    ]
+  ]
+]

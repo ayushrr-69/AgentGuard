@@ -403,3 +403,10 @@ can affect scheduling and do not establish reliability on every host.
 ## M5A closure
 
 Independent review approved [89b8a14](https://github.com/ayushrr-69/AgentGuard/commit/89b8a14a5eab345134c344023bed02ea579c33c8) after [ordinary CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/52345149454) passed 243/243 in all three profiles. The original [ASan failure](https://github.com/ayushrr-69/AgentGuard/actions/runs/52285699968/job/161696552175), retry and bounded investigation remain recorded above. Its root cause remains unconfirmed.
+
+## M5B verification
+
+The [M5B report](m5b-interoperability.md) records the official SDK 2.0.0
+stdio demonstration, [12 scenario results](m5b-evidence.json), pinned
+dependencies and advisory findings. Ordinary CTest does not require the SDK.
+M5C deployment isolation remains unverified.

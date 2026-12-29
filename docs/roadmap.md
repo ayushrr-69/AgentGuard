@@ -34,3 +34,9 @@ security verification. Both later stages remain unstarted.
 ## M5A closure
 
 Independent review approved [89b8a14](https://github.com/ayushrr-69/AgentGuard/commit/89b8a14a5eab345134c344023bed02ea579c33c8). M5B verifies a real external MCP client. M5C remains reserved for integrated deployment isolation.
+
+## M5B implementation
+
+The [official SDK interoperability evidence](m5b-interoperability.md) records
+12 local stdio scenarios using MCP Python SDK 2.0.0. M5B awaits independent
+review. M5C remains unstarted.
