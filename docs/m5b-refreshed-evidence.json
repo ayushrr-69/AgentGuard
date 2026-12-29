@@ -1,0 +1,245 @@
+{
+  "python": "3.10.12 (main, Dec  2 2026, 15:13:05) [GCC 11.4.0]",
+  "sdk": "2.3.0",
+  "pip": "26.3.1",
+  "protocol": "2026-07-28",
+  "manifest_sha256": "fe74afc9fb4ec22eb3f95562928fbf81363d492957660ae0bd2de4a651164792",
+  "expected_artifacts": [
+    {
+      "name": "pip",
+      "version": "26.3.1",
+      "sha256": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
+    },
+    {
+      "name": "mcp",
+      "version": "2.3.0",
+      "sha256": "dd0c44c089d16453e8ae31a3877a0054d7a2314caaa81f5e0541b9b1734b2377"
+    },
+    {
+      "name": "mcp-types",
+      "version": "2.3.0",
+      "sha256": "968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d"
+    }
+  ],
+  "scenarios": [
+    {
+      "scenario": "M5B-01",
+      "passed": true,
+      "protocol": "2026-07-28"
+    },
+    {
+      "scenario": "M5B-02",
+      "passed": true
+    },
+    {
+      "scenario": "M5B-03",
+      "passed": true,
+      "audit_delta": [
+        {
+          "kind": 1,
+          "outcome": 1,
+          "count": 1
+        },
+        {
+          "kind": 2,
+          "outcome": 4,
+          "count": 1
+        },
+        {
+          "kind": 3,
+          "outcome": 5,
+          "count": 1
+        },
+        {
+          "kind": 5,
+          "outcome": 9,
+          "count": 1
+        },
+        {
+          "kind": 6,
+          "outcome": 10,
+          "count": 1
+        }
+      ],
+      "confirmed_dispatches": 1,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "65ccef47f72d00264d3c552bbcf71d9d6ec35e99bab7253d3327cdd5f19f4e7c",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-04",
+      "passed": true,
+      "audit_delta": [
+        {
+          "kind": 1,
+          "outcome": 1,
+          "count": 1
+        },
+        {
+          "kind": 2,
+          "outcome": 4,
+          "count": 1
+        },
+        {
+          "kind": 3,
+          "outcome": 5,
+          "count": 1
+        },
+        {
+          "kind": 5,
+          "outcome": 9,
+          "count": 1
+        },
+        {
+          "kind": 6,
+          "outcome": 10,
+          "count": 1
+        }
+      ],
+      "confirmed_dispatches": 2,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-05",
+      "passed": true,
+      "audit_delta": [
+        {
+          "kind": 1,
+          "outcome": 2,
+          "count": 1
+        }
+      ],
+      "confirmed_dispatches": 2,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-06",
+      "passed": true,
+      "audit_delta": [
+        {
+          "kind": 1,
+          "outcome": 2,
+          "count": 1
+        }
+      ],
+      "confirmed_dispatches": 2,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-07",
+      "passed": true,
+      "audit_delta": [
+        {
+          "kind": 1,
+          "outcome": 3,
+          "count": 1
+        }
+      ],
+      "confirmed_dispatches": 2,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-08",
+      "passed": true,
+      "audit_delta": [],
+      "confirmed_dispatches": 2,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-09",
+      "passed": true,
+      "audit_delta": [],
+      "confirmed_dispatches": 2,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-10",
+      "passed": true,
+      "audit_delta": [],
+      "confirmed_dispatches": 2,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "d67e2e944994496c8d8ec76eed0cf9f09679448d584b532bebf941852a37f5ed",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-11",
+      "passed": true,
+      "audit_delta": [
+        {
+          "kind": 1,
+          "outcome": 1,
+          "count": 1
+        },
+        {
+          "kind": 2,
+          "outcome": 4,
+          "count": 1
+        },
+        {
+          "kind": 3,
+          "outcome": 5,
+          "count": 1
+        },
+        {
+          "kind": 5,
+          "outcome": 9,
+          "count": 1
+        },
+        {
+          "kind": 6,
+          "outcome": 10,
+          "count": 1
+        }
+      ],
+      "confirmed_dispatches": 1,
+      "document_sha256": {
+        "maximum": "916b144867c340614f515c7b0e5415c74832d899c05264ded2a277a6e81d81ff",
+        "doc": "65ccef47f72d00264d3c552bbcf71d9d6ec35e99bab7253d3327cdd5f19f4e7c",
+        "blocked": "83ebdff5088e302f9ba0555517742344cb4e16542ea1c4cf500d2216faf14d67",
+        "review": "8ce031b35562eb68330dda057154b3cabd6b5cfd15564449a1c8b787b632aa01"
+      }
+    },
+    {
+      "scenario": "M5B-12",
+      "passed": true,
+      "stdio_children_remaining": false,
+      "gateway_exit": 0
+    }
+  ]
+}

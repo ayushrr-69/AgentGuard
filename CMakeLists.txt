@@ -235,6 +235,8 @@ if(BUILD_TESTING)
         endforeach()
         add_test(NAME M4CReport.Validation
             COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/m4c_report_test.py)
+        add_test(NAME M5BHarness.Validation
+            COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/m5b_harness_test.py)
         foreach(test_name IN ITEMS layout_and_permissions unexpected_manifest_entries
                 manifest_missing_lock_and_wrong_type unrecorded_journal_and_symlink_refused
                 hardlink_refused request_contract interrupted_cleanup_never_mutates

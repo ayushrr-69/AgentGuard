@@ -3,20 +3,96 @@ import argparse
 import asyncio
 import collections
 import hashlib
+import importlib.metadata
 import json
 import os
 import pathlib
+import re
 import secrets
 import select
 import signal
 import sqlite3
 import subprocess
+import sys
 import tempfile
 
-from mcp import Client, StdioServerParameters, stdio_client
-from mcp.types import Implementation
-
 VERSION = "2026-07-28"
+SDK_VERSION = "2.3.0"
+PIP_VERSION = "26.3.1"
+
+
+def require(condition, message="interoperability check failed"):
+    if not condition:
+        raise AssertionError(message)
+
+
+def check_environment():
+    if sys.flags.optimize:
+        raise SystemExit("Optimized Python is not supported")
+    require(sys.version_info[:2] == (3, 10), "Python 3.10 required")
+    require(importlib.metadata.version("mcp") == SDK_VERSION, "MCP version mismatch")
+    require(importlib.metadata.version("pip") == PIP_VERSION, "pip version mismatch")
+
+
+def action_digest(tool, document, content=None):
+    action = tool.split(".")[1]
+    fields = ["agentguard-action-v1", "local", "agent", tool, action,
+              "document_id", document, "m5b-v1"]
+    if content is not None:
+        fields.extend(["content", content])
+    fields.extend(["document_id", document])
+    return field_digest(fields)
+
+
+def field_digest(fields):
+    parts = [v if isinstance(v, bytes) else str(v).encode() for v in fields]
+    return hashlib.sha256(b"".join(len(v).to_bytes(4, "big") + v for v in parts)).digest()
+
+
+def verify_ledger_rows(before, after, outcome, tool, document, content=None):
+    additions = {}
+    for table in before:
+        require(before[table] <= after[table], "ledger rows changed or removed")
+        additions[table] = after[table] - before[table]
+    expected = {"requests": 0, "reservations": 0, "intents": 0, "approvals": 0}
+    if outcome == "success":
+        expected.update(requests=1, reservations=1, intents=1)
+    elif outcome == "approval":
+        expected.update(requests=1, approvals=1)
+    for table, count in expected.items():
+        require(len(additions[table]) == count, "unexpected " + table + " changes")
+    if outcome not in ("success", "approval"):
+        return
+    issuer, subject, request, digest_value, claimed = next(iter(additions["requests"]))
+    require((issuer, subject) == ("local", "agent") and re.fullmatch("turn-[0-9a-f]{32}", request),
+            "invalid request identity")
+    expected_digest = action_digest(tool, document, content.decode() if content is not None else None)
+    require(digest_value == expected_digest, "request action binding mismatch")
+    require(claimed == int(outcome == "success"), "incorrect replay claim state")
+    if outcome == "success":
+        rid, ri, rs, rr, rd, doc, state, created, seal = next(iter(additions["reservations"]))
+        require((ri, rs, rr, rd, doc, state) == (issuer, subject, request, digest_value, document, 2),
+                "reservation binding or settlement mismatch")
+        require(re.fullmatch("[0-9a-f]{32}", rid) and created > 0 and
+                seal == field_digest(["agentguard-reservation-v1", rid, issuer, subject,
+                                      request, digest_value, document, created]), "reservation seal mismatch")
+        iid, reservation, ii, ins, ir, idigest, istate, icreated, iseal = next(iter(additions["intents"]))
+        require((reservation, ii, ins, ir, idigest, istate) ==
+                (rid, issuer, subject, request, digest_value, 2), "dispatch binding or state mismatch")
+        require(re.fullmatch("[0-9a-f]{32}", iid) and icreated == created and
+                iseal == field_digest(["agentguard-intent-v1", iid, rid, issuer, subject,
+                                       request, digest_value, icreated]), "dispatch seal mismatch")
+        require(any(c == rid and k == 5 and o == 9 for _, c, k, o in additions["audit"]),
+                "reservation audit correlation mismatch")
+        require(any(c == iid and k == 3 and o == 5 for _, c, k, o in additions["audit"]),
+                "dispatch audit correlation mismatch")
+    else:
+        aid, ai, ass, ar, ad, state, expires, reviewer_issuer, reviewer_subject = next(iter(additions["approvals"]))
+        require(re.fullmatch("[0-9a-f]{32}", aid) and expires > 0, "invalid pending approval")
+        require((ai, ass, ar, ad, state, reviewer_issuer, reviewer_subject) ==
+                (issuer, subject, request, digest_value, 1, "", ""), "pending approval binding mismatch")
+        require(any(c == aid and k == 1 and o == 3 for _, c, k, o in additions["audit"]),
+                "approval audit correlation mismatch")
 
 
 def digest(data):
@@ -114,19 +190,31 @@ class Fixture:
             """).fetchone()[0]
             bindings = db.execute("SELECT count(*) FROM approval_requests").fetchone()[0]
             approvals = db.execute("SELECT count(*) FROM approvals").fetchone()[0]
+            rows = {}
+            for name, query in {
+                "requests": "SELECT issuer,subject,request_id,digest,claimed FROM approval_requests",
+                "reservations": "SELECT id,issuer,subject,request_id,digest,document,state,created_ms,binding_hash FROM reservations",
+                "intents": "SELECT id,reservation,issuer,subject,request_id,digest,state,created_ms,seal FROM dispatch_intents",
+                "approvals": "SELECT id,issuer,subject,request_id,digest,state,expires,approver_issuer,approver_subject FROM approvals",
+                "audit": "SELECT sequence,correlation,kind,outcome FROM audit_events",
+            }.items():
+                rows[name] = set(db.execute(query))
         return {"hashes": hashes, "audits": audits, "intents": intents, "reservations": reservations,
-                "accounts": accounts, "bindings": bindings, "approvals": approvals, "matched": matched}
+                "accounts": accounts, "bindings": bindings, "approvals": approvals, "matched": matched,
+                "rows": rows}
 
     def parameters(self):
+        from mcp import StdioServerParameters
         return StdioServerParameters(command=str(self.build / "agentguard_mcp_server"),
                                      args=[str(self.sock), str(os.geteuid()), str(self.credential)],
                                      encoding_error_handler="strict")
 
-    def assert_effect(self, before, after, outcome, doc=None, content=None, target=None):
+    def assert_effect(self, before, after, outcome, doc=None, content=None, target=None, tool="document.read"):
+        verify_ledger_rows(before["rows"], after["rows"], outcome, tool, target, content)
         expected_hashes = dict(before["hashes"])
         if content is not None:
             expected_hashes[doc] = digest(content)
-        assert after["hashes"] == expected_hashes, "unexpected document modification"
+        require(after["hashes"] == expected_hashes, "unexpected document modification")
         delta = collections.Counter(after["audits"])
         delta.subtract(before["audits"])
         delta = {k: v for k, v in delta.items() if v}
@@ -134,36 +222,36 @@ class Fixture:
             "success": {(1, 1): 1, (2, 4): 1, (3, 5): 1, (5, 9): 1, (6, 10): 1},
             "denied": {(1, 2): 1}, "approval": {(1, 3): 1}, "none": {}, "budget": {},
         }[outcome]
-        assert delta == expected, "unexpected typed audit delta"
+        require(delta == expected, "unexpected typed audit delta")
         if outcome == "success":
             def total(groups):
                 return sum(n for state, n in groups if state == 2)
-            assert total(after["intents"]) == total(before["intents"]) + 1, "missing confirmed dispatch"
-            assert total(after["reservations"]) == total(before["reservations"]) + 1, "missing settlement"
-            assert after["matched"] == before["matched"] + 1, "dispatch binding mismatch"
+            require(total(after["intents"]) == total(before["intents"]) + 1, "missing confirmed dispatch")
+            require(total(after["reservations"]) == total(before["reservations"]) + 1, "missing settlement")
+            require(after["matched"] == before["matched"] + 1, "dispatch binding mismatch")
             expected_accounts = []
             for row in before["accounts"]:
                 scope, issuer, subject, document, spent, reserved = row
                 increment = scope == 1 or (scope == 2 and document == target)
                 expected_accounts.append((scope, issuer, subject, document, spent + int(increment), reserved))
-            assert after["accounts"] == expected_accounts, "incorrect account balances"
-            assert after["bindings"] == before["bindings"] + 1, "missing replay binding"
-            assert after["approvals"] == before["approvals"], "unexpected approval"
+            require(after["accounts"] == expected_accounts, "incorrect account balances")
+            require(after["bindings"] == before["bindings"] + 1, "missing replay binding")
+            require(after["approvals"] == before["approvals"], "unexpected approval")
         else:
-            assert after["intents"] == before["intents"], "unexpected dispatch"
-            assert after["reservations"] == before["reservations"], "unexpected reservation"
-            assert after["accounts"] == before["accounts"], "unexpected accounting change"
-            assert after["matched"] == before["matched"], "unexpected dispatch binding"
+            require(after["intents"] == before["intents"], "unexpected dispatch")
+            require(after["reservations"] == before["reservations"], "unexpected reservation")
+            require(after["accounts"] == before["accounts"], "unexpected accounting change")
+            require(after["matched"] == before["matched"], "unexpected dispatch binding")
             inc = int(outcome == "approval")
-            assert after["bindings"] == before["bindings"] + inc, "unexpected replay binding"
-            assert after["approvals"] == before["approvals"] + inc, "unexpected approval record"
+            require(after["bindings"] == before["bindings"] + inc, "unexpected replay binding")
+            require(after["approvals"] == before["approvals"] + inc, "unexpected approval record")
         return {"audit_delta": [{"kind": k, "outcome": o, "count": n} for (k, o), n in sorted(delta.items())],
                 "confirmed_dispatches": sum(n for state, n in after["intents"] if state == 2),
                 "document_sha256": after["hashes"]}
 
 
 def result_text(result):
-    assert len(result.content) == 1 and result.content[0].type == "text", "unexpected tool result"
+    require(len(result.content) == 1 and result.content[0].type == "text", "unexpected tool result")
     return result.content[0].text
 
 
@@ -181,6 +269,8 @@ def child_mcp_running(binary):
 
 
 async def exercise(root, build):
+    from mcp import Client, stdio_client
+    from mcp.types import Implementation
     evidence = []
     def record(id, evidence_data=None):
         evidence.append({"scenario": id, "passed": True, **(evidence_data or {})})
@@ -192,18 +282,19 @@ async def exercise(root, build):
         params = fixture.parameters()
         async with Client(stdio_client(params), mode="auto", client_info=Implementation(name="administrator", version="1"),
                           read_timeout_seconds=10, input_required_max_rounds=0, cache=None) as client:
-            assert client.protocol_version == VERSION, "legacy or unsupported protocol"
-            assert client.server_info and client.server_info.name == "AgentGuard", "discovery identity"
+            require(client.protocol_version == VERSION, "legacy or unsupported protocol")
+            require(client.server_info and client.server_info.name == "AgentGuard", "discovery identity")
             record("M5B-01", {"protocol": client.protocol_version})
             tools = await client.list_tools()
-            assert sorted(t.name for t in tools.tools) == ["document.read", "document.write"]
+            require(sorted(t.name for t in tools.tools) == ["document.read", "document.write"], "interoperability check failed")
             record("M5B-02")
 
             async def call(id, name, args, expected, error, effect, doc=None, content=None):
                 before = fixture.snapshot()
                 result = await client.call_tool(name, args)
-                assert bool(result.is_error) == error and result_text(result) == expected, "unexpected SDK result"
-                details = fixture.assert_effect(before, fixture.snapshot(), effect, doc, content, args.get("document_id"))
+                require(bool(result.is_error) == error and result_text(result) == expected, "unexpected SDK result")
+                details = fixture.assert_effect(before, fixture.snapshot(), effect, doc, content,
+                                                args.get("document_id"), name)
                 record(id, details)
 
             await call("M5B-03", "document.read", {"document_id": "doc"}, "original doc", False, "success")
@@ -223,12 +314,12 @@ async def exercise(root, build):
                     code = getattr(exc, "code", None)
                     if code is None and hasattr(exc, "error"):
                         code = getattr(exc.error, "code", None)
-                    assert code == -32602, "unexpected protocol error classification"
+                    require(code == -32602, "unexpected protocol error classification")
                 else:
                     raise AssertionError("invalid arguments accepted")
                 details = fixture.assert_effect(before, fixture.snapshot(), "none")
                 record(id, details)
-        assert not child_mcp_running(build / "agentguard_mcp_server"), "MCP subprocess still running"
+        require(not child_mcp_running(build / "agentguard_mcp_server"), "MCP subprocess still running")
     finally:
         fixture.stop()
 
@@ -237,12 +328,12 @@ async def exercise(root, build):
     try:
         maximum.start()
         async with Client(stdio_client(maximum.parameters()), mode="auto", read_timeout_seconds=10, input_required_max_rounds=0, cache=None) as client:
-            assert client.protocol_version == VERSION
+            require(client.protocol_version == VERSION, "interoperability check failed")
             before = maximum.snapshot()
             result = await client.call_tool("document.read", {"document_id": "maximum"})
-            assert not result.is_error and result_text(result) == "\x01" * 65536, "maximum read mismatch"
+            require(not result.is_error and result_text(result) == "\x01" * 65536, "maximum read mismatch")
             record("M5B-11", maximum.assert_effect(before, maximum.snapshot(), "success", target="maximum"))
-        assert not child_mcp_running(build / "agentguard_mcp_server"), "MCP subprocess still running"
+        require(not child_mcp_running(build / "agentguard_mcp_server"), "MCP subprocess still running")
     finally:
         maximum.stop()
     record("M5B-12", {"stdio_children_remaining": False, "gateway_exit": 0})
@@ -250,6 +341,7 @@ async def exercise(root, build):
 
 
 def main():
+    check_environment()
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", type=pathlib.Path, required=True)
     parser.add_argument("--work-root", type=pathlib.Path, default=pathlib.Path("/home/ayush/agentguard-m5b"))
@@ -258,7 +350,14 @@ def main():
         raise SystemExit("Run as the non-root fixture owner")
     with tempfile.TemporaryDirectory(prefix="fixture-", dir=args.work_root) as temp:
         results = asyncio.run(exercise(pathlib.Path(temp), args.build.resolve()))
-    print(json.dumps({"sdk": "mcp==2.0.0", "protocol": VERSION, "scenarios": results}, indent=2))
+    manifest = pathlib.Path(__file__).resolve().parents[1] / "docs/m5b-candidate-wheel-manifest.json"
+    artifacts = json.loads(manifest.read_text())
+    provenance = [{"name": r["name"], "version": r["version"], "sha256": r["sha256"]}
+                  for r in artifacts if r["name"].lower() in ("mcp", "pip", "mcp-types")]
+    print(json.dumps({"python": sys.version, "sdk": importlib.metadata.version("mcp"),
+                      "pip": importlib.metadata.version("pip"), "protocol": VERSION,
+                      "manifest_sha256": digest(manifest.read_bytes()),
+                      "expected_artifacts": provenance, "scenarios": results}, indent=2))
 
 
 if __name__ == "__main__":

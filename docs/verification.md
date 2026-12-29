@@ -410,3 +410,8 @@ The [M5B report](m5b-interoperability.md) records the official SDK 2.0.0
 stdio demonstration, [12 scenario results](m5b-evidence.json), pinned
 dependencies and advisory findings. Ordinary CTest does not require the SDK.
 M5C deployment isolation remains unverified.
+
+The [refreshed environment](m5b-security-refresh.md) uses SDK 2.3.0 and
+pip 26.3.1. All 12 scenarios passed, the installed dependency scan returned
+zero matches, and local Debug, ASan/UBSan and TSan each passed 244/244.
+Historical SDK evidence and advisories remain separately recorded.

@@ -1,5 +1,10 @@
 # M5B external MCP interoperability
 
+This page records the historical 2.0.0 run. Its evidence and lockfile remain
+unchanged. To reproduce that historical harness, use commit
+`1fe1b7f392018a96691c5ce4d85491d8b395544f`. The current harness targets
+the replacement candidate described in [the security refresh](m5b-security-refresh.md).
+
 The official Python SDK 2.0.0 connected over stdio to the C++20 AgentGuard
 server. All 12 scenarios passed on the local synthetic fixture using
 Python 3.10.12. The [evidence](m5b-evidence.json) contains bounded hashes,

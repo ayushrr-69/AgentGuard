@@ -37,6 +37,7 @@ Independent review approved [89b8a14](https://github.com/ayushrr-69/AgentGuard/c
 
 ## M5B implementation
 
-The [official SDK interoperability evidence](m5b-interoperability.md) records
-12 local stdio scenarios using MCP Python SDK 2.0.0. M5B awaits independent
+The [historical SDK evidence](m5b-interoperability.md) records SDK 2.0.0.
+The [security refresh](m5b-security-refresh.md) records 12 scenarios using
+SDK 2.3.0 and the strengthened ledger checks. M5B awaits independent
 review. M5C remains unstarted.
