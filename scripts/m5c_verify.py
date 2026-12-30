@@ -254,40 +254,106 @@ finally:
     if os.path.exists(source): os.unlink(source)
 """
 
-SDK_ACCESS = r"""
-import importlib.metadata, os, stat, sys
-owner = int(sys.argv[1])
-root = os.path.abspath(sys.prefix)
-if root == sys.base_prefix or not os.access(sys.executable, os.X_OK): sys.exit(1)
-def check(path, directory=False):
-    s = os.stat(path)
-    if (s.st_uid not in (0, owner) or s.st_mode & 0o022 or os.access(path, os.W_OK)
-            or not os.access(path, os.R_OK) or (directory and not stat.S_ISDIR(s.st_mode))
-            or (directory and not os.access(path, os.X_OK))
-            or (not directory and not stat.S_ISREG(s.st_mode))):
-        sys.exit(1)
-    if os.path.islink(path):
-        target = os.path.realpath(path)
-        if not (target.startswith(root + "/") or target == "/usr/bin/python3.10"):
-            sys.exit(1)
-parent = root
-while True:
-    check(parent, True)
-    if parent == "/": break
-    parent = os.path.dirname(parent)
-def fail(error):
-    raise error
-for directory, dirs, files in os.walk(root, onerror=fail, followlinks=False):
-    check(directory, True)
-    for name in dirs:
-        check(os.path.join(directory, name), True)
-    for name in files:
-        check(os.path.join(directory, name))
-import mcp, mcp_types, pip
-if (importlib.metadata.version("mcp") != "2.3.0" or importlib.metadata.version("mcp-types") != "2.3.0"
-        or importlib.metadata.version("pip") != "26.3.1"):
+SDK_PREFLIGHT = r"""
+import json, os, stat, sys
+root, owner = sys.argv[1], int(sys.argv[2])
+venv = root + "/venv"
+system_python = os.path.realpath("/usr/bin/python3")
+def fail(code, location):
+    print(json.dumps({"code": code, "location": location}))
     sys.exit(1)
+def label(path):
+    known = {"/": "root", "/home": "home", "/home/runner": "runner_home",
+             "/home/runner/agentguard-build": "build_root", root: "sdk_root",
+             venv: "venv", venv + "/bin": "venv_bin", venv + "/lib": "venv_lib",
+             venv + "/bin/python": "venv_python"}
+    if path in known: return known[path]
+    if path == os.path.dirname(root): return "profile"
+    for package in ("mcp", "mcp_types", "pip"):
+        if ("/site-packages/" + package + "/") in path: return package
+    return "venv_entry" if path.startswith(venv + "/") else "ancestor"
+def check(path, directory):
+    loc = label(path)
+    try:
+        link = os.path.islink(path)
+        target = os.path.realpath(path) if link else path
+        if link and not (target.startswith(venv + "/") or target == system_python):
+            fail("symlink_target", loc)
+        s = os.stat(path)
+    except OSError:
+        fail("path_unavailable", loc)
+    if directory and not stat.S_ISDIR(s.st_mode) or not directory and not stat.S_ISREG(s.st_mode):
+        fail("wrong_type", loc)
+    if s.st_uid not in (0, owner): fail("owner_mismatch", loc)
+    if s.st_mode & 0o022: fail("unsafe_mode", loc)
+    if os.access(path, os.W_OK): fail("caller_writable", loc)
+    if not os.access(path, os.R_OK): fail("read_denied", loc)
+    if directory and not os.access(path, os.X_OK): fail("traversal_denied", loc)
+parents = []
+path = venv
+while True:
+    parents.append(path)
+    if path == "/": break
+    path = os.path.dirname(path)
+for path in reversed(parents): check(path, True)
+def walk_error(error):
+    fail("tree_unavailable", "venv")
+for directory, dirs, files in os.walk(venv, onerror=walk_error, followlinks=False):
+    check(directory, True)
+    for name in dirs: check(os.path.join(directory, name), True)
+    for name in files: check(os.path.join(directory, name), False)
+if not os.access(venv + "/bin/python", os.X_OK): fail("execute_denied", "venv_python")
+print(json.dumps({"code": "ok", "location": "venv"}))
 """
+
+SDK_RUNTIME = r"""
+import contextlib, importlib, importlib.metadata, io, json, os, sys
+expected = sys.argv[1] + "/venv"
+def fail(code, location):
+    print(json.dumps({"code": code, "location": location}))
+    sys.exit(1)
+if sys.version_info[:2] != (3, 10) or sys.prefix != expected or sys.prefix == sys.base_prefix:
+    fail("interpreter_mismatch", "venv_python")
+for distribution, module, version in (("mcp", "mcp", "2.3.0"),
+                                       ("mcp-types", "mcp_types", "2.3.0"),
+                                       ("pip", "pip", "26.3.1")):
+    try:
+        actual = importlib.metadata.version(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        fail("metadata_missing", module)
+    if actual != version: fail("version_mismatch", module)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            loaded = importlib.import_module(module)
+    except Exception:
+        fail("import_failed", module)
+    if not os.path.abspath(loaded.__file__).startswith(expected + "/"):
+        fail("import_origin", module)
+print(json.dumps({"code": "ok", "location": "venv"}))
+"""
+
+SDK_CODES = {"ok", "symlink_target", "path_unavailable", "wrong_type", "owner_mismatch",
+             "unsafe_mode", "caller_writable", "read_denied", "traversal_denied", "tree_unavailable",
+             "execute_denied", "interpreter_mismatch", "metadata_missing", "version_mismatch",
+             "import_failed", "import_origin"}
+SDK_LOCATIONS = {"root", "home", "runner_home", "build_root", "profile", "sdk_root", "venv",
+                 "venv_bin", "venv_lib", "venv_python", "venv_entry", "ancestor", "mcp", "mcp_types", "pip"}
+
+
+def check_sdk_result(result):
+    # Never relay subprocess text, paths, environment values or tracebacks.
+    try:
+        if result.stderr or len(result.stdout) > 256:
+            raise ValueError()
+        value = json.loads(result.stdout)
+        if (set(value) != {"code", "location"} or value["code"] not in SDK_CODES or
+                value["location"] not in SDK_LOCATIONS or
+                result.returncode != (0 if value["code"] == "ok" else 1)):
+            raise ValueError()
+    except (ValueError, TypeError, KeyError):
+        raise RuntimeError("SDK access check failed: sdk_process_failed") from None
+    if value["code"] != "ok":
+        raise RuntimeError("SDK access check failed: %s (%s)" % (value["code"], value["location"]))
 
 
 def action_digest(subject, tool, document, content=None):
@@ -446,23 +512,37 @@ def main(profile):
         finally:
             os.close(stage)
         sdk = "/home/runner/agentguard-build/" + profile + "/m5c-sdk"
-        sdk_fd = c.open_dir(sdk, trusted=True, owner=manifest["build_owner"])
         try:
-            c.require(os.fstat(sdk_fd).st_uid == manifest["build_owner"], "SDK owner mismatch")
-        finally:
-            os.close(sdk_fd)
+            sdk_fd = c.open_dir(sdk, trusted=True, owner=manifest["build_owner"])
+            try:
+                c.require(os.fstat(sdk_fd).st_uid == manifest["build_owner"], "SDK owner mismatch")
+            finally:
+                os.close(sdk_fd)
+            for directory in (sdk + "/venv", sdk + "/venv/bin"):
+                fd = c.open_dir(directory, trusted=True, owner=manifest["build_owner"])
+                os.close(fd)
+        except (OSError, RuntimeError):
+            raise RuntimeError("SDK access check failed: trusted_path_validation") from None
         sdk_python = sdk + "/venv/bin/python"
-        # Validate the remaining SDK directory components before dropping privileges.
-        for directory in (sdk + "/venv", sdk + "/venv/bin"):
-            fd = c.open_dir(directory, trusted=True, owner=manifest["build_owner"])
-            os.close(fd)
         def run(name, args, data=b"", allowed=(0,)):
             return run_process(c.user_command(accounts, name, args, profile), data, profile, allowed)
+        def sdk_probe(name, python, flags, source, arguments):
+            command = c.user_command(accounts, name, [python, *flags, "-c", source, *arguments], profile)
+            try:
+                result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                                        cwd="/", env=c.profile_env(profile), close_fds=True, timeout=45)
+            except (OSError, subprocess.TimeoutExpired):
+                raise RuntimeError("SDK access check failed: sdk_process_failed") from None
+            try:
+                check_sdk_result(result)
+            except RuntimeError as error:
+                raise RuntimeError(str(error) + " [" + ("client" if name == c.NAMES[1] else "peer") + "]") from None
         for name in c.NAMES:
             run(name, ["/usr/bin/python3", "-I", "-S", "-B", "-c", "pass"])
         for name in c.NAMES[1:]:
-            result = run(name, [sdk_python, "-I", "-B", "-c", SDK_ACCESS, str(manifest["build_owner"])])
-            c.require(not result.stdout, "unexpected SDK access output")
+            sdk_probe(name, "/usr/bin/python3", ["-I", "-S", "-B"], SDK_PREFLIGHT,
+                      [sdk, str(manifest["build_owner"])])
+            sdk_probe(name, sdk_python, ["-I", "-B"], SDK_RUNTIME, [sdk])
         def sdk_call(scenario):
             args = [sdk_python, "-I", "-B", "-c", client_code,
                     c.BASE, str(server["uid"]), profile, scenario]

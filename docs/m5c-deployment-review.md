@@ -179,3 +179,41 @@ and workflow gate checks passed. Debug, ASan/UBSan and TSan each passed
 245/245 local CTest entries. The TSan run used process-local `setarch -R`.
 No accounts were created, no privileged commands were executed, and the
 cross-UID acceptance checklist remains unverified until hosted authorization.
+
+## Hosted SDK access investigation
+
+The [failed run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52707663630)
+tested `406edd82ce250b491eae39bb3be08bab3a245e75`. The
+[Debug](https://github.com/ayushrr-69/AgentGuard/actions/runs/52707663630/job/163121962025),
+[ASan/UBSan](https://github.com/ayushrr-69/AgentGuard/actions/runs/52707663630/job/163121962598)
+and [TSan](https://github.com/ayushrr-69/AgentGuard/actions/runs/52707663630/job/163121962408)
+logs each show 245 ordinary tests passing, successful SDK preparation and
+provisioning, an SDK access subprocess exit 1 with no sanitizer detail, and
+successful cleanup. The old probe exits 1 for multiple checks without
+identifying the failing check. These logs do not establish a sanitizer fault
+or a specific permissions or import failure.
+
+The existing non-root WSL candidate environment has Python 3.10, MCP and
+mcp-types 2.3.0 and pip 26.3.1. The imports are `mcp`, `mcp_types` and
+`pip`. Its interpreter resolves to the system Python, and its lib64 link
+resolves inside the venv. This private WSL environment is not a reproduction
+of the hosted runner's ancestor permissions or synthetic UID access.
+Possible failure categories include ancestor traversal, ownership or mode,
+symlink targets, interpreter startup, and package metadata or imports.
+The hosted cause remains unconfirmed.
+
+The proposed verifier first checks the venv tree and ancestors under each
+synthetic caller using isolated system Python. It then checks the pinned
+interpreter, package versions, import names and origins using the venv.
+Failures return only allowlisted reason and location labels. Unexpected
+output, exit status, stderr, launch failure or timeout fails closed without
+printing subprocess text. The checks retain the existing ownership,
+non-writability and traversal requirements. No permissions, dependency pins,
+workflow gates or cleanup behavior are changed.
+
+After independent review, integrate only the approved candidate through the
+normal owner process. A separately authorized manual run on the exact
+reviewed master SHA and protected environment can establish the hosted
+result. Inspect all three logs, including the sanitized reason if a probe
+fails and the cleanup result. No privileged run was dispatched for this
+investigation.

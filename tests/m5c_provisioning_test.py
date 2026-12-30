@@ -41,8 +41,33 @@ class M5CValidation(unittest.TestCase):
             check_entrypoint_order('if __name__ == "__main__":\n    main()\ndef helper():\n    pass\n')
 
     def test_embedded_unprivileged_checks_parse(self):
-        for source in (verify.DIRECT_DENIAL, verify.SDK_ACCESS, verify.POLICY_VIEW, verify.LEDGER, verify.JOURNAL):
+        for source in (verify.DIRECT_DENIAL, verify.SDK_PREFLIGHT, verify.SDK_RUNTIME, verify.POLICY_VIEW, verify.LEDGER, verify.JOURNAL):
             ast.parse(source)
+
+    def test_sdk_diagnostics_are_bounded_and_fail_closed(self):
+        def result(code, stdout, stderr=b""):
+            return subprocess.CompletedProcess([], code, stdout, stderr)
+        verify.check_sdk_result(result(0, b'{"code":"ok","location":"venv"}'))
+        with self.assertRaisesRegex(RuntimeError, r"owner_mismatch \(venv_entry\)"):
+            verify.check_sdk_result(result(1, b'{"code":"owner_mismatch","location":"venv_entry"}'))
+        for probe in (result(1, b''), result(0, b'{"code":"import_failed","location":"mcp"}'),
+                      result(1, b'{"code":"secret","location":"mcp"}'),
+                      result(1, b'{"code":"import_failed","location":"secret"}'),
+                      result(0, b'{"code":"ok","location":"venv"}', b'secret'),
+                      result(1, b'secret' * 100)):
+            with self.assertRaisesRegex(RuntimeError, "sdk_process_failed") as error:
+                verify.check_sdk_result(probe)
+            self.assertNotIn("secret", str(error.exception))
+
+    def test_sdk_preflight_rejects_writable_ancestor(self):
+        if os.name != "posix":
+            self.skipTest("Linux filesystem checks")
+        with tempfile.TemporaryDirectory() as root:
+            probe = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", verify.SDK_PREFLIGHT,
+                                    root, str(os.getuid())], capture_output=True, check=False)
+            self.assertEqual(probe.returncode, 1)
+            self.assertIn(json.loads(probe.stdout)["code"], {"unsafe_mode", "caller_writable", "owner_mismatch"})
+            self.assertEqual(probe.stderr, b"")
 
     def test_loss_cannot_be_masked_by_budget(self):
         before = {"accounts": [[1, "local", "agent", "", 4, 2, 0],
