@@ -221,6 +221,9 @@ investigation.
 
 ## SDK deployment-path correction
 
+The /opt proposal in this historical section was rejected by the hosted
+parent check. The evidence-based replacement is described below.
+
 The [second failed run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52720051314)
 on `460c5064039d509f44d59eae01a6f2ef3df09b89` passed 245/245 tests
 in [Debug](https://github.com/ayushrr-69/AgentGuard/actions/runs/52720051314/job/163163283958),
@@ -272,3 +275,48 @@ test passed 1/1, exit 0. The full-suite failure is retained and its cause
 is unconfirmed. No concurrency or timeout changes were made.
 All 17 Python provisioning checks passed. Python, normalized Bash and YAML
 syntax passed, and the changed-file credential-pattern scan found no matches.
+
+## Evidence-based SDK deployment
+
+The [read-only hosted preflight](https://github.com/ayushrr-69/AgentGuard/actions/runs/52849648236)
+at [cc0ab20](https://github.com/ayushrr-69/AgentGuard/commit/cc0ab203e63b1fc877e5d65a903e46000adae865)
+reported / and /var and /var/lib and /run as root-owned 0755 directories,
+readable and searchable and not writable by the runner. /opt was root-owned
+0777 and writable. /home/runner was UID/GID 1001, mode 0750. All were
+non-symlinks. This evidence applies to that runner instance. Each execution
+must validate the actual parent again.
+
+The SDK now uses `/var/lib/agentguard-m5c-sdk`, separate from
+`/var/lib/agentguard-m5c`. The non-root parent check requires root-owned
+directories without group/other write bits, readable and searchable and
+not writable by the runner. Rejections identify the condition and one of
+the three allowlisted ancestor paths. The synthetic callers still undergo
+the full SDK access checks. No existing system permissions are changed.
+
+The hosted script checks the parent before any privileged stage is created.
+It proposes the same scoped mkdir, chown and empty rmdir operations for the
+new SDK path. The runner installs the hash-locked wheels directly into the
+final venv. If preparation fails, the recorded SDK root is cleaned by the
+runner and removed only after identity checks. A recorded unused stage can
+be removed with the verified stage helper. Once provisioning starts,
+incomplete or uncertain provisioning retains state for inspection. Runtime,
+stage and SDK absence checks report their outcomes separately. The original
+failed runs and the intermittent concurrency failure remain documented.
+No privileged run was dispatched for this correction.
+
+The [/opt attempt](https://github.com/ayushrr-69/AgentGuard/actions/runs/52824073181)
+passed 245 ordinary tests in each profile and stopped at `unsafe SDK parent`
+before SDK installation or account creation. Its stage was retained.
+The new ordering avoids creating that stage before SDK preparation succeeds.
+The proposed additional root commands use the fixed path
+`/var/lib/agentguard-m5c-sdk` with `mkdir -m 0755 --`, `chown --`
+to the runner UID/GID, and `rmdir --` after non-root cleanup. The existing
+stage and provisioning commands remain gated by the reviewed SHA and
+protected environment.
+
+The 19 Python checks passed. Debug, ASan/UBSan and TSan each passed
+245/245 locally with exit 0. Python, Bash and YAML syntax checks passed.
+The ordinary CI workflow has been restored to its original behavior after
+the preflight. The preflight commits and run remain available as evidence.
+Hosted SDK installation, cross-UID verification and cleanup at the new
+location remain unverified pending separate authorization.

@@ -11,7 +11,7 @@ import sys
 import urllib.parse
 import urllib.request
 
-SDK_ROOT = "/opt/agentguard-m5c-sdk"
+SDK_ROOT = "/var/lib/agentguard-m5c-sdk"
 
 
 def require(condition, message):
@@ -19,17 +19,21 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def validate_parent(parent="/opt"):
-    require(parent.startswith("/") and os.path.normpath(parent) == parent, "invalid SDK parent")
-    paths = ["/"]
-    for part in parent.strip("/").split("/"):
-        if part:
-            paths.append(os.path.join(paths[-1], part))
-    for path in paths:
-        info = os.lstat(path)
-        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
-                and os.access(path, os.R_OK | os.X_OK) and not os.access(path, os.W_OK),
-                "unsafe SDK parent")
+def validate_parent(parent="/var/lib"):
+    require(parent == "/var/lib", "sdk_parent_path (unapproved)")
+    for path in ("/", "/var", "/var/lib"):
+        def reject(condition):
+            raise RuntimeError(f"sdk_parent_{condition} ({path})")
+        try:
+            info = os.lstat(path)
+        except OSError:
+            reject("unavailable")
+        if not stat.S_ISDIR(info.st_mode): reject("type")
+        if info.st_uid != 0: reject("owner")
+        if info.st_mode & 0o022: reject("mode")
+        if not os.access(path, os.R_OK): reject("read")
+        if not os.access(path, os.X_OK): reject("traversal")
+        if os.access(path, os.W_OK): reject("writable")
 
 
 def validate_root(identity=None, empty=False):

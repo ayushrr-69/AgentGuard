@@ -264,7 +264,8 @@ def fail(code, location):
     sys.exit(1)
 def label(path):
     known = {"/": "root", "/home": "home", "/home/runner": "runner_home",
-             "/home/runner/agentguard-build": "build_root", "/opt": "sdk_parent", root: "sdk_root",
+             "/home/runner/agentguard-build": "build_root", "/var": "var",
+             "/var/lib": "sdk_parent", root: "sdk_root",
              venv: "venv", venv + "/bin": "venv_bin", venv + "/lib": "venv_lib",
              venv + "/bin/python": "venv_python"}
     if path in known: return known[path]
@@ -336,7 +337,7 @@ SDK_CODES = {"ok", "symlink_target", "path_unavailable", "wrong_type", "owner_mi
              "unsafe_mode", "caller_writable", "read_denied", "traversal_denied", "tree_unavailable",
              "execute_denied", "interpreter_mismatch", "metadata_missing", "version_mismatch",
              "import_failed", "import_origin"}
-SDK_LOCATIONS = {"root", "home", "runner_home", "build_root", "sdk_parent", "profile", "sdk_root", "venv",
+SDK_LOCATIONS = {"root", "home", "runner_home", "build_root", "var", "sdk_parent", "profile", "sdk_root", "venv",
                  "venv_bin", "venv_lib", "venv_python", "venv_entry", "ancestor", "mcp", "mcp_types", "pip"}
 
 

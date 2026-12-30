@@ -24,11 +24,6 @@ server_sha=$(sha256sum "$build/agentguard_server" | cut -d' ' -f1)
 client_sha=$(sha256sum "$build/agentguard_client" | cut -d' ' -f1)
 mcp_sha=$(sha256sum "$build/agentguard_mcp_server" | cut -d' ' -f1)
 cd /
-stage=$(/usr/bin/cat "$src/m5c_stage.py" | /usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
-  /usr/bin/python3 -I -S -B -c 'import hashlib,sys; b=sys.stdin.buffer.read(131073); len(b)<=131072 and hashlib.sha256(b).hexdigest()==sys.argv[1] or sys.exit(1); sys.argv=["approved-stage"]+sys.argv[2:]; exec(compile(b,"<approved-stage>","exec"),{"__name__":"__main__","APPROVED_STAGE":b})' \
-  "$stage_sha" --source "$src" --owner "$owner" --stage-sha "$stage_sha" \
-  --setup-sha "$setup_sha" --verify-sha "$verify_sha" --common-sha "$common_sha" --client-sha "$client_code_sha")
-[[ "$stage" =~ ^/run/agentguard-m5c-review-[a-z0-9_]{8}$ ]]
 read -r -d '' launcher <<'PY' || true
 import hashlib,os,re,stat,sys
 path,digest,common=sys.argv[1:4]
@@ -58,7 +53,9 @@ root_run() {
 provisioned=false
 provision_started=false
 isolation_clean=false
-sdk=/opt/agentguard-m5c-sdk
+stage=
+stage_created=false
+sdk=/var/lib/agentguard-m5c-sdk
 sdk_created=false
 sdk_identity=
 sdk_owned=false
@@ -76,14 +73,36 @@ finish() {
       [[ ! -e /var/lib/agentguard-m5c && ! -L /var/lib/agentguard-m5c ]] || { result=1; isolation_clean=false; }
       root_run "$stage/m5c_stage.py" "$stage_sha" --remove-stage "$stage" || { result=1; isolation_clean=false; }
       [[ ! -e "$stage" && ! -L "$stage" ]] || { result=1; isolation_clean=false; }
-      echo "Cleanup and absence checks complete"
+      if [[ "$isolation_clean" == true ]]; then
+        echo "Runtime, accounts and stage absence verified"
+      else
+        echo "Runtime or stage absence checks failed" >&2
+      fi
     else
       echo "Cleanup refused; preserve state for manual inspection" >&2
       result=1
     fi
-  else
+  elif [[ "$provision_started" == true ]]; then
     echo "Provisioning did not complete; preserve staged state for inspection" >&2
     result=1
+  elif [[ "$stage_created" == true ]]; then
+    if root_run "$stage/m5c_stage.py" "$stage_sha" --remove-stage "$stage" &&
+       [[ ! -e "$stage" && ! -L "$stage" ]]; then
+      echo "Unused stage removed; stage absence verified"
+    else
+      echo "Unused stage cleanup failed; preserve for inspection" >&2
+      result=1
+    fi
+  else
+    echo "Synthetic provisioning not started; no recorded stage"
+  fi
+  if [[ "$provision_started" != true ]]; then
+    if [[ ! -e /var/lib/agentguard-m5c && ! -L /var/lib/agentguard-m5c ]]; then
+      echo "Runtime absence verified; provisioning not started"
+    else
+      echo "Runtime exists before provisioning; left untouched" >&2
+      result=1
+    fi
   fi
   if [[ "$sdk_created" == true ]]; then
     if [[ -z "$sdk_identity" || "$(stat -c '%d:%i' -- "$sdk")" != "$sdk_identity" || -L "$sdk" ]]; then
@@ -95,14 +114,29 @@ finish() {
     elif [[ "$sdk_owned" == true ]]; then
       if /usr/bin/python3 -I -B "$src/m5c_prepare_sdk.py" --clean "$sdk_identity" &&
          /usr/bin/sudo -n /usr/bin/rmdir -- "$sdk"; then
-        [[ ! -e "$sdk" && ! -L "$sdk" ]] || result=1
+        if [[ ! -e "$sdk" && ! -L "$sdk" ]]; then
+          echo "SDK cleanup complete; SDK absence verified"
+        else
+          echo "SDK absence check failed" >&2
+          result=1
+        fi
       else
         echo "SDK cleanup refused; preserve for inspection" >&2
         result=1
       fi
     else
-      /usr/bin/sudo -n /usr/bin/rmdir -- "$sdk" || result=1
+      if /usr/bin/sudo -n /usr/bin/rmdir -- "$sdk" && [[ ! -e "$sdk" && ! -L "$sdk" ]]; then
+        echo "Empty SDK root removed; SDK absence verified"
+      else
+        echo "Empty SDK cleanup failed" >&2
+        result=1
+      fi
     fi
+  elif [[ ! -e "$sdk" && ! -L "$sdk" ]]; then
+    echo "SDK absence verified; no SDK root created"
+  else
+    echo "SDK root exists without recorded creation; left untouched" >&2
+    result=1
   fi
   exit "$result"
 }
@@ -115,6 +149,12 @@ sdk_identity=$(stat -c '%d:%i' -- "$sdk")
 sdk_owned=true
 umask 022
 /usr/bin/python3 -I -B "$src/m5c_prepare_sdk.py" "$sdk"
+stage=$(/usr/bin/cat "$src/m5c_stage.py" | /usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C \
+  /usr/bin/python3 -I -S -B -c 'import hashlib,sys; b=sys.stdin.buffer.read(131073); len(b)<=131072 and hashlib.sha256(b).hexdigest()==sys.argv[1] or sys.exit(1); sys.argv=["approved-stage"]+sys.argv[2:]; exec(compile(b,"<approved-stage>","exec"),{"__name__":"__main__","APPROVED_STAGE":b})' \
+  "$stage_sha" --source "$src" --owner "$owner" --stage-sha "$stage_sha" \
+  --setup-sha "$setup_sha" --verify-sha "$verify_sha" --common-sha "$common_sha" --client-sha "$client_code_sha")
+[[ "$stage" =~ ^/run/agentguard-m5c-review-[a-z0-9_]{8}$ ]]
+stage_created=true
 provision_started=true
 root_run "$stage/m5c_setup.py" "$setup_sha" provision --build "$build" --profile "$PROFILE" \
   --owner "$owner" --server-sha "$server_sha" --client-sha "$client_sha" --mcp-sha "$mcp_sha"

@@ -34,7 +34,7 @@ def check_entrypoint_order(source):
 class M5CValidation(unittest.TestCase):
     def test_sdk_deployment_path_and_parent(self):
         self.assertEqual(sdk.SDK_ROOT, c.SDK_ROOT)
-        self.assertEqual(sdk.SDK_ROOT, "/opt/agentguard-m5c-sdk")
+        self.assertEqual(sdk.SDK_ROOT, "/var/lib/agentguard-m5c-sdk")
         shell = (pathlib.Path(__file__).resolve().parents[1] / "scripts/m5c_hosted.sh").read_text()
         self.assertIn("sdk=" + sdk.SDK_ROOT, shell)
         with self.assertRaises((RuntimeError, OSError)):
@@ -45,14 +45,64 @@ class M5CValidation(unittest.TestCase):
                 sdk.os, "access", side_effect=lambda path, mode: mode != os.W_OK):
             lstat.return_value.st_uid = 0
             lstat.return_value.st_mode = 0o40755
-            sdk.validate_parent("/opt")
-            for mode in (0o40777, 0o120777):
+            sdk.validate_parent()
+            for mode, reason in ((0o40777, "mode"), (0o120777, "type")):
                 lstat.return_value.st_mode = mode
-                with self.assertRaises(RuntimeError):
-                    sdk.validate_parent("/opt")
+                with self.assertRaisesRegex(RuntimeError, "sdk_parent_" + reason):
+                    sdk.validate_parent()
             lstat.return_value.st_mode = 0o40755
-            with patch.object(sdk.os, "access", return_value=False), self.assertRaises(RuntimeError):
-                sdk.validate_parent("/opt")
+            lstat.return_value.st_uid = 1001
+            with self.assertRaisesRegex(RuntimeError, "sdk_parent_owner"):
+                sdk.validate_parent()
+            lstat.return_value.st_uid = 0
+            for mode, reason in ((os.R_OK, "read"), (os.X_OK, "traversal"), (os.W_OK, "writable")):
+                def access(path, requested):
+                    return requested == os.W_OK if requested == mode else requested != os.W_OK
+                if mode != os.W_OK:
+                    def access(path, requested):
+                        return requested != mode and requested != os.W_OK
+                with patch.object(sdk.os, "access", side_effect=access):
+                    with self.assertRaisesRegex(RuntimeError, "sdk_parent_" + reason):
+                        sdk.validate_parent()
+            lstat.side_effect = OSError()
+            with self.assertRaisesRegex(RuntimeError, "sdk_parent_unavailable"):
+                sdk.validate_parent()
+
+    def test_preflight_precedes_staging_and_early_failure_cleanup(self):
+        shell = (pathlib.Path(__file__).resolve().parents[1] / "scripts/m5c_hosted.sh").read_text()
+        self.assertLess(shell.index("--check-parent"), shell.index('stage=$('))
+        self.assertLess(shell.index('m5c_prepare_sdk.py" "$sdk"'), shell.index('stage=$('))
+        self.assertLess(shell.index('trap finish EXIT'), shell.index("--check-parent"))
+        self.assertIn('elif [[ "$stage_created" == true ]]', shell)
+        self.assertIn('elif [[ "$provision_started" == true ]]', shell)
+        self.assertIn("Unused stage removed; stage absence verified", shell)
+        self.assertIn("SDK cleanup complete; SDK absence verified", shell)
+
+    def test_failed_sdk_preparation_cleans_only_recorded_root(self):
+        if os.name != "posix":
+            self.skipTest("Linux shell fixture required")
+        shell = (pathlib.Path(__file__).resolve().parents[1] / "scripts/m5c_hosted.sh").read_text()
+        finish = shell[shell.index("finish() {"):shell.index("trap finish EXIT")]
+        # Replace every privileged operation in the extracted function with
+        # synthetic fixture operations. No privileged script is launched.
+        finish = finish.replace('/usr/bin/python3 -I -B "$src/m5c_prepare_sdk.py" --clean "$sdk_identity"',
+                                'rmdir -- "$sdk/wheels"')
+        finish = finish.replace('/usr/bin/sudo -n /usr/bin/rmdir -- "$sdk"', 'rmdir -- "$sdk"')
+        self.assertNotIn("sudo", finish)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary) / "sdk"
+            root.mkdir()
+            (root / "wheels").mkdir()
+            info = root.stat()
+            setup = ('provisioned=false; provision_started=false; isolation_clean=false; '
+                     'stage_created=false; sdk_created=true; sdk_owned=true; '
+                     'sdk="$1"; sdk_identity="$2"; root_run() { return 99; }; ')
+            finish = finish.replace("/var/lib/agentguard-m5c", str(pathlib.Path(temporary) / "runtime"))
+            result = subprocess.run(["/bin/bash", "-c", setup + finish + "(exit 17); finish", "test",
+                                     str(root), f"{info.st_dev}:{info.st_ino}"], capture_output=True)
+            self.assertEqual(result.returncode, 17)
+            self.assertFalse(root.exists())
+            self.assertIn(b"SDK absence verified", result.stdout)
 
     def test_sdk_cleanup_refuses_substitution_and_unexpected_entries(self):
         if os.name != "posix" or os.geteuid() == 0:

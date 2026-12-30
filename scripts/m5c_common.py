@@ -10,7 +10,7 @@ import stat
 import subprocess
 
 BASE = "/var/lib/agentguard-m5c"
-SDK_ROOT = "/opt/agentguard-m5c-sdk"
+SDK_ROOT = "/var/lib/agentguard-m5c-sdk"
 NAMES = ("ag-m5c-server", "ag-m5c-client", "ag-m5c-peer")
 ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
 PROFILE_ENVS = {
