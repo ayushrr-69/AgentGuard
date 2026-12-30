@@ -5,12 +5,44 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+    inputs:
+      sdk_path_preflight:
+        description: Run only the read-only M5C SDK path inspection
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  sdk-path-preflight:
+    if: github.event_name == 'workflow_dispatch' && inputs.sdk_path_preflight == true
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect approved path metadata
+        shell: bash
+        run: |
+          /usr/bin/python3 -I -S -B - <<'PY'
+          import json, os, stat
+          for path in ("/", "/opt", "/var", "/var/lib", "/run", "/home/runner"):
+              try:
+                  info = os.lstat(path)
+                  kind = ("directory" if stat.S_ISDIR(info.st_mode) else
+                          "symlink" if stat.S_ISLNK(info.st_mode) else "other")
+                  row = dict(path=path, type=kind, uid=info.st_uid, gid=info.st_gid,
+                             mode=format(stat.S_IMODE(info.st_mode), "04o"),
+                             symlink=stat.S_ISLNK(info.st_mode),
+                             read=os.access(path, os.R_OK, effective_ids=True),
+                             write=os.access(path, os.W_OK, effective_ids=True),
+                             traverse=os.access(path, os.X_OK, effective_ids=True))
+              except OSError as error:
+                  row = dict(path=path, errno=error.errno)
+              print(json.dumps(row, sort_keys=True))
+          PY
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.sdk_path_preflight != true
     name: ${{ matrix.name }}
     runs-on: ubuntu-22.04
     strategy:
