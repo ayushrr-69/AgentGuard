@@ -32,6 +32,53 @@ def check_entrypoint_order(source):
 
 
 class M5CValidation(unittest.TestCase):
+    def test_sdk_deployment_path_and_parent(self):
+        self.assertEqual(sdk.SDK_ROOT, c.SDK_ROOT)
+        self.assertEqual(sdk.SDK_ROOT, "/opt/agentguard-m5c-sdk")
+        shell = (pathlib.Path(__file__).resolve().parents[1] / "scripts/m5c_hosted.sh").read_text()
+        self.assertIn("sdk=" + sdk.SDK_ROOT, shell)
+        with self.assertRaises((RuntimeError, OSError)):
+            sdk.validate_parent("/tmp")
+        with self.assertRaises(RuntimeError):
+            sdk.validate_parent("/opt/../tmp")
+        with patch.object(sdk.os, "lstat") as lstat, patch.object(
+                sdk.os, "access", side_effect=lambda path, mode: mode != os.W_OK):
+            lstat.return_value.st_uid = 0
+            lstat.return_value.st_mode = 0o40755
+            sdk.validate_parent("/opt")
+            for mode in (0o40777, 0o120777):
+                lstat.return_value.st_mode = mode
+                with self.assertRaises(RuntimeError):
+                    sdk.validate_parent("/opt")
+            lstat.return_value.st_mode = 0o40755
+            with patch.object(sdk.os, "access", return_value=False), self.assertRaises(RuntimeError):
+                sdk.validate_parent("/opt")
+
+    def test_sdk_cleanup_refuses_substitution_and_unexpected_entries(self):
+        if os.name != "posix" or os.geteuid() == 0:
+            self.skipTest("non-root Linux fixture required")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary) / "sdk"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            identity = f"{root.stat().st_dev}:{root.stat().st_ino}"
+            with patch.object(sdk, "SDK_ROOT", str(root)), patch.object(sdk, "validate_parent"):
+                sdk.validate_root(identity, empty=True)
+                with self.assertRaises(RuntimeError):
+                    sdk.clean_root("wrong")
+                (root / "unexpected").touch()
+                with self.assertRaises(RuntimeError):
+                    sdk.clean_root(identity)
+                (root / "unexpected").unlink()
+                (root / "venv").symlink_to(temporary, target_is_directory=True)
+                with self.assertRaises(RuntimeError):
+                    sdk.clean_root(identity)
+                (root / "venv").unlink()
+                (root / "venv").mkdir()
+                (root / "wheels").mkdir()
+                sdk.clean_root(identity)
+                sdk.validate_root(identity, empty=True)
+
     def test_entrypoint_order(self):
         scripts = pathlib.Path(__file__).resolve().parents[1] / "scripts"
         for path in scripts.glob("m5c_*.py"):

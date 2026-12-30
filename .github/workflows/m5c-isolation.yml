@@ -72,15 +72,6 @@ jobs:
           prefix=()
           if [[ "$PROFILE" == tsan ]]; then prefix=(setarch "$(uname -m)" -R); fi
           "${clean_env[@]}" "${prefix[@]}" "$ctest_path" --test-dir "$build" --output-on-failure --no-tests=error
-      - name: Prepare pinned SDK as runner
-        shell: bash
-        env:
-          PROFILE: ${{ matrix.profile }}
-        run: |
-          set -euo pipefail
-          test "$(id -u)" -ne 0
-          umask 022
-          /usr/bin/python3 -I -B scripts/m5c_prepare_sdk.py "/home/runner/agentguard-build/$PROFILE/m5c-sdk"
       - name: Provision, verify and clean synthetic identities
         shell: bash
         env:

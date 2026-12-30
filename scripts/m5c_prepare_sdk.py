@@ -4,15 +4,57 @@ import json
 import os
 import pathlib
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import urllib.parse
 import urllib.request
 
+SDK_ROOT = "/opt/agentguard-m5c-sdk"
+
 
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def validate_parent(parent="/opt"):
+    require(parent.startswith("/") and os.path.normpath(parent) == parent, "invalid SDK parent")
+    paths = ["/"]
+    for part in parent.strip("/").split("/"):
+        if part:
+            paths.append(os.path.join(paths[-1], part))
+    for path in paths:
+        info = os.lstat(path)
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+                and os.access(path, os.R_OK | os.X_OK) and not os.access(path, os.W_OK),
+                "unsafe SDK parent")
+
+
+def validate_root(identity=None, empty=False):
+    validate_parent()
+    info = os.lstat(SDK_ROOT)
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+            and stat.S_IMODE(info.st_mode) == 0o755, "unsafe SDK root")
+    if identity is not None:
+        require(identity == f"{info.st_dev}:{info.st_ino}", "SDK root identity changed")
+    if empty:
+        require(not os.listdir(SDK_ROOT), "SDK root already populated")
+
+
+def clean_root(identity):
+    require(os.geteuid() != 0, "non-root cleanup required")
+    validate_root(identity)
+    entries = os.listdir(SDK_ROOT)
+    require(set(entries) <= {"wheels", "venv"} and shutil.rmtree.avoids_symlink_attacks,
+            "unexpected SDK cleanup entries")
+    for name in entries:
+        info = os.lstat(os.path.join(SDK_ROOT, name))
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid(), "unsafe SDK cleanup entry")
+    for name in entries:
+        shutil.rmtree(os.path.join(SDK_ROOT, name))
+    validate_root(identity, empty=True)
 
 
 def validate_rows(rows, lock):
@@ -32,10 +74,15 @@ def validate_rows(rows, lock):
 
 def main():
     require(os.geteuid() != 0 and sys.version_info[:2] == (3, 10), "non-root Python 3.10 required")
-    require(len(sys.argv) == 2 and re.fullmatch(
-        r"/home/runner/agentguard-build/(debug|asan|tsan)/m5c-sdk", sys.argv[1]), "invalid SDK directory")
-    root = pathlib.Path(sys.argv[1])
-    root.mkdir(mode=0o755)
+    if sys.argv[1:] == ["--check-parent"]:
+        validate_parent()
+        return
+    if len(sys.argv) == 3 and sys.argv[1] == "--clean":
+        clean_root(sys.argv[2])
+        return
+    require(len(sys.argv) == 2 and sys.argv[1] == SDK_ROOT, "invalid SDK directory")
+    validate_root(empty=True)
+    root = pathlib.Path(SDK_ROOT)
     wheels = root / "wheels"
     wheels.mkdir(mode=0o755)
     docs = pathlib.Path(__file__).resolve().parents[1] / "docs"

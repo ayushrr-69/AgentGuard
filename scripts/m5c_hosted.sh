@@ -56,19 +56,26 @@ root_run() {
     /usr/bin/python3 -I -S -B -c "$launcher" "$1" "$2" "$common_sha" "${@:3}"
 }
 provisioned=false
+provision_started=false
+isolation_clean=false
+sdk=/opt/agentguard-m5c-sdk
+sdk_created=false
+sdk_identity=
+sdk_owned=false
 finish() {
   result=$?
   trap - EXIT
   set +e
   if [[ "$provisioned" == true ]]; then
     if root_run "$stage/m5c_setup.py" "$setup_sha" cleanup; then
+      isolation_clean=true
       for name in ag-m5c-server ag-m5c-client ag-m5c-peer; do
-        getent passwd "$name" >/dev/null && result=1
-        getent group "$name" >/dev/null && result=1
+        getent passwd "$name" >/dev/null && { result=1; isolation_clean=false; }
+        getent group "$name" >/dev/null && { result=1; isolation_clean=false; }
       done
-      [[ ! -e /var/lib/agentguard-m5c && ! -L /var/lib/agentguard-m5c ]] || result=1
-      root_run "$stage/m5c_stage.py" "$stage_sha" --remove-stage "$stage" || result=1
-      [[ ! -e "$stage" && ! -L "$stage" ]] || result=1
+      [[ ! -e /var/lib/agentguard-m5c && ! -L /var/lib/agentguard-m5c ]] || { result=1; isolation_clean=false; }
+      root_run "$stage/m5c_stage.py" "$stage_sha" --remove-stage "$stage" || { result=1; isolation_clean=false; }
+      [[ ! -e "$stage" && ! -L "$stage" ]] || { result=1; isolation_clean=false; }
       echo "Cleanup and absence checks complete"
     else
       echo "Cleanup refused; preserve state for manual inspection" >&2
@@ -78,9 +85,37 @@ finish() {
     echo "Provisioning did not complete; preserve staged state for inspection" >&2
     result=1
   fi
+  if [[ "$sdk_created" == true ]]; then
+    if [[ -z "$sdk_identity" || "$(stat -c '%d:%i' -- "$sdk")" != "$sdk_identity" || -L "$sdk" ]]; then
+      echo "SDK root identity changed; preserve for inspection" >&2
+      result=1
+    elif [[ "$provision_started" == true && "$isolation_clean" != true ]]; then
+      echo "SDK retained after incomplete cleanup" >&2
+      result=1
+    elif [[ "$sdk_owned" == true ]]; then
+      if /usr/bin/python3 -I -B "$src/m5c_prepare_sdk.py" --clean "$sdk_identity" &&
+         /usr/bin/sudo -n /usr/bin/rmdir -- "$sdk"; then
+        [[ ! -e "$sdk" && ! -L "$sdk" ]] || result=1
+      else
+        echo "SDK cleanup refused; preserve for inspection" >&2
+        result=1
+      fi
+    else
+      /usr/bin/sudo -n /usr/bin/rmdir -- "$sdk" || result=1
+    fi
+  fi
   exit "$result"
 }
 trap finish EXIT
+/usr/bin/python3 -I -B "$src/m5c_prepare_sdk.py" --check-parent
+/usr/bin/sudo -n /usr/bin/mkdir -m 0755 -- "$sdk"
+sdk_created=true
+sdk_identity=$(stat -c '%d:%i' -- "$sdk")
+/usr/bin/sudo -n /usr/bin/chown -- "$owner:$(id -g)" "$sdk"
+sdk_owned=true
+umask 022
+/usr/bin/python3 -I -B "$src/m5c_prepare_sdk.py" "$sdk"
+provision_started=true
 root_run "$stage/m5c_setup.py" "$setup_sha" provision --build "$build" --profile "$PROFILE" \
   --owner "$owner" --server-sha "$server_sha" --client-sha "$client_sha" --mcp-sha "$mcp_sha"
 provisioned=true

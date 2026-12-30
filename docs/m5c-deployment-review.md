@@ -1,6 +1,7 @@
 # M5C deployment verification proposal
 
-Status is static review pending. No M5C privileged workflow has been run.
+Status is static review pending for the SDK deployment correction. The
+historical hosted attempts below failed; M5C remains open.
 M3D's historical cross-UID evidence covers its own gateway fixture. M5B's
 [SDK evidence](m5b-security-refresh.md) used a same-UID fixture.
 Neither establishes integrated M5C isolation.
@@ -217,3 +218,57 @@ reviewed master SHA and protected environment can establish the hosted
 result. Inspect all three logs, including the sanitized reason if a probe
 fails and the cleanup result. No privileged run was dispatched for this
 investigation.
+
+## SDK deployment-path correction
+
+The [second failed run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52720051314)
+on `460c5064039d509f44d59eae01a6f2ef3df09b89` passed 245/245 tests
+in [Debug](https://github.com/ayushrr-69/AgentGuard/actions/runs/52720051314/job/163163283958),
+[ASan/UBSan](https://github.com/ayushrr-69/AgentGuard/actions/runs/52720051314/job/163163283511)
+and [TSan](https://github.com/ayushrr-69/AgentGuard/actions/runs/52720051314/job/163163284044).
+Each log reports `read_denied (runner_home) [client]` and successful
+cleanup and absence checks. This is the read-access check on the directory;
+the probe stopped before testing its execute/traversal permission. It does
+not establish a traversal failure, sanitizer fault or package defect.
+The first failed run remains linked above.
+
+The proposed fresh SDK root is `/opt/agentguard-m5c-sdk`, on each
+disposable hosted runner. The runner checks every parent with lstat,
+requiring root ownership, directory type, read and search access, no
+group/other writes and no effective runner write access. Existing SDK roots
+are refused by the exclusive mkdir. The actual hosted ownership and caller
+access are checked at runtime; availability of a suitable /opt has not been
+verified on a new hosted run. The existing verifier checks both synthetic
+callers' access, modes, ownership, symlink targets, interpreter and package
+origins. The root is runner-owned 0755 after creation. The runner installs
+into the final venv path with umask 022. Synthetic callers must have no
+write access to any component or installed artifact. The runner and root
+remain trusted. No existing home, system or tool-cache permissions change.
+
+After the existing manual SHA and environment gates, the hosted script
+proposes `sudo -n /usr/bin/mkdir -m 0755 -- /opt/agentguard-m5c-sdk` and
+`sudo -n /usr/bin/chown -- <runner-uid>:<runner-gid> /opt/agentguard-m5c-sdk`.
+Only the non-root runner executes the preparation script and SDK installation.
+The same 30 official wheel hashes, offline hash-locked install and pip check
+remain in use. After successful synthetic cleanup, the runner checks the
+recorded device and inode and removes only the recognized wheels and venv
+directories with symlink-resistant deletion. Root then runs
+`sudo -n /usr/bin/rmdir -- /opt/agentguard-m5c-sdk` on the empty directory.
+Unexpected entries, identity changes or incomplete isolation cleanup retain
+the SDK for inspection. If chown failed, only an empty, identity-checked
+created directory is eligible for rmdir. No pre-existing root is adopted.
+
+The tests use synthetic temporary directories and mocked metadata for
+parent validation and cleanup. The hosted cross-UID access and complete
+cleanup still require a separately authorized run. No privileged command
+or workflow was executed for this correction.
+
+Local nonprivileged verification of this candidate passed Debug and
+ASan/UBSan at 245/245, exit 0. TSan returned exit 8 at 244/245.
+`DurableConcurrency.DistinctPayloadsStayAssociatedAndIndependentStoreCanInspect`
+reported worker 7 as `internal_failure` with stage mask 1, three successful
+operations and executor calls instead of four. The separately run focused
+test passed 1/1, exit 0. The full-suite failure is retained and its cause
+is unconfirmed. No concurrency or timeout changes were made.
+All 17 Python provisioning checks passed. Python, normalized Bash and YAML
+syntax passed, and the changed-file credential-pattern scan found no matches.
