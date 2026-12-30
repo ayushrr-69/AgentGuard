@@ -5,19 +5,13 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
-    inputs:
-      sdk_path_preflight:
-        description: Run only the read-only M5C SDK path inspection
-        type: boolean
-        required: false
-        default: false
 
 permissions:
   contents: read
 
 jobs:
   sdk-path-preflight:
-    if: github.event_name == 'workflow_dispatch' && inputs.sdk_path_preflight == true
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/m5c-evidence-review'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
@@ -42,7 +36,7 @@ jobs:
               print(json.dumps(row, sort_keys=True))
           PY
   build:
-    if: github.event_name != 'workflow_dispatch' || inputs.sdk_path_preflight != true
+    if: github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/m5c-evidence-review'
     name: ${{ matrix.name }}
     runs-on: ubuntu-22.04
     strategy:
