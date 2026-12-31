@@ -48,10 +48,11 @@ const char* availability(Availability a) {
 template<class T> Json observation(const Observation<T>& o) {
     return {{"availability",availability(o.availability)},{"observed_ms",o.observed_ms}};
 }
-void unavailable(Response& r, Availability a) {
-    if (a == Availability::forbidden) error(r,403,"forbidden");
-    else if (a == Availability::invalid_query) error(r,400,"invalid_query");
-    else error(r,503,"source_unavailable");
+template<class T> void unavailable(Response& r, const Observation<T>& o) {
+    if (o.availability == Availability::forbidden) error(r,403,"forbidden");
+    else if (o.availability == Availability::invalid_query) error(r,400,"invalid_query");
+    else send(r,503,Json{{"error","source_unavailable"},
+                         {"availability",availability(o.availability)},{"observed_ms",o.observed_ms}});
 }
 Json permissions(Permissions p) {
     return {{"audit.global.read",p.global_audit},{"approvals.global.read",p.global_approvals},
@@ -88,7 +89,8 @@ struct Service {
             if (header_bytes > 8192) return false;
         }
         for (const auto* name : {"Host","Origin","Sec-Fetch-Site","Cookie","X-CSRF-Token",
-                                  "Content-Length","Content-Type","Content-Encoding","Transfer-Encoding","Authorization"}) {
+                                  "Content-Length","Content-Type","Content-Encoding","Transfer-Encoding","Authorization",
+                                  "X-AgentGuard-Request"}) {
             if (q.get_header_value_count(name) > 1) return false;
         }
         if (q.get_header_value("Host") != host || q.has_header("Transfer-Encoding") || q.has_header("Content-Encoding") ||
@@ -112,6 +114,15 @@ struct Service {
     }
     std::string token(const Request& q, const char* name) const {
         return cookie_value(q.get_header_value("Cookie"),name);
+    }
+    std::optional<Session> session_for(Response& r, const std::string& token, bool revoke_only = false) {
+        bool limited = false, expired = false;
+        auto s = authority.authenticate(token,&limited,&expired,revoke_only);
+        if (!s) {
+            if (limited) error(r,429,"rate_limited");
+            else error(r,401,expired ? "session_expired" : "unauthenticated");
+        }
+        return s;
     }
     void issued(Response& r, const Issued& i) {
         set_cookie(r,session_cookie,i.token);
@@ -141,20 +152,31 @@ struct Service {
                     error(r,400,"invalid_request"); return;
                 }
                 auto password = j["password"].get<std::string>();
+                bool limited = false;
                 auto result = authority.login(token(q,pre_cookie),csrf,j["id"].get<std::string>(),
-                                               password,q.remote_addr,session);
+                                               password,q.remote_addr,session,&limited);
                 sodium_memzero(password.data(),password.size());
+                if (limited) { error(r,429,"rate_limited"); return; }
                 if (!result) { error(r,401,"login_failed"); return; }
                 issued(r,*result); return;
             }
             if (!q.body.empty()) { error(r,400,"invalid_request"); return; }
+            if (path == "/api/v1/auth/restore") {
+                if (q.get_header_value("X-AgentGuard-Request") != "1") {
+                    error(r,403,"csrf_failed"); return;
+                }
+                if (!session_for(r,session)) return;
+                auto value = authority.restore_csrf(session);
+                if (!value) { error(r,401,"unauthenticated"); return; }
+                send(r,200,Json{{"csrf",*value}}); return;
+            }
             if (path == "/api/v1/auth/logout") {
-                if (!authority.authenticate(session)) { error(r,401,"unauthenticated"); return; }
+                if (!session_for(r,session,true)) return;
                 if (!authority.logout(session,csrf)) { error(r,403,"csrf_failed"); return; }
                 set_cookie(r,session_cookie,"",true); send(r,200,Json{{"logged_out",true}}); return;
             }
             if (path == "/api/v1/auth/rotate") {
-                if (!authority.authenticate(session)) { error(r,401,"unauthenticated"); return; }
+                if (!session_for(r,session)) return;
                 auto result = authority.rotate(session,csrf);
                 if (!result) { error(r,403,"csrf_failed"); return; }
                 issued(r,*result); return;
@@ -163,8 +185,8 @@ struct Service {
         }
         if (q.method != "GET" || !q.body.empty()) { error(r,400,"invalid_request"); return; }
         auto session = token(q,session_cookie);
-        auto s = authority.authenticate(session);
-        if (!s) { error(r,401,"unauthenticated"); return; }
+        auto s = session_for(r,session);
+        if (!s) return;
         auto p = s->permissions;
         if (path != "/api/v1/audit" && q.target != path) { error(r,400,"invalid_query"); return; }
         if (path == "/api/v1/auth/session") {
@@ -218,7 +240,7 @@ struct Service {
                 next = AuditCursor{j[0].get<std::int64_t>(),j[1].get<std::int64_t>(),correlation};
             }
             auto o = reader.audit(p,max_page,next,correlation);
-            if (!o.data) { unavailable(r,o.availability); return; }
+            if (!o.data) { unavailable(r,o); return; }
             auto out = observation(o); out["records"] = Json::array();
             for (const auto& item : o.data->records) {
                 out["records"].push_back({{"sequence",item.sequence},{"correlation",item.event.correlation},
@@ -233,7 +255,7 @@ struct Service {
         }
         if (path == "/api/v1/approvals") {
             auto o = reader.pending(p);
-            if (!o.data) { unavailable(r,o.availability); return; }
+            if (!o.data) { unavailable(r,o); return; }
             auto out = observation(o); out["items"] = Json::array(); out["truncated"] = o.data->truncated;
             for (const auto& x : o.data->items) out["items"].push_back({
                 {"issuer",x.principal.issuer},{"subject",x.principal.subject},
@@ -242,7 +264,8 @@ struct Service {
         }
         if (path == "/api/v1/budgets") {
             auto a = reader.accounts(p); auto c = reader.reservations(p);
-            if (!a.data || !c.data) { unavailable(r,!a.data ? a.availability : c.availability); return; }
+            if (!a.data) { unavailable(r,a); return; }
+            if (!c.data) { unavailable(r,c); return; }
             auto out = observation(a); out["accounts"] = Json::array(); out["truncated"] = a.data->truncated;
             for (const auto& x : a.data->items) out["accounts"].push_back({
                 {"scope",x.scope},{"issuer",x.principal.issuer},{"subject",x.principal.subject},
@@ -254,7 +277,7 @@ struct Service {
         }
         if (path == "/api/v1/policy") {
             auto o = Reader::policy_summary(p,{});
-            if (!o.data) { unavailable(r,o.availability); return; }
+            if (!o.data) { unavailable(r,o); return; }
             auto out = observation(o);
             out["version"] = o.data->version; out["rules"] = o.data->rules;
             out["allow"] = o.data->allow; out["deny"] = o.data->deny;
@@ -290,17 +313,22 @@ int main(int argc, char** argv) {
             {"Permissions-Policy","camera=(), microphone=(), geolocation=()"},{"Connection","close"}});
         using HR = httplib::Server::HandlerResponse;
         server.set_pre_routing_handler([&](const Request& q, Response& r) {
+            if (q.has_header("Range")) { error(r,400,"range_unsupported"); return HR::Handled; }
             if (!service.boundary(q)) { error(r,400,"invalid_request"); return HR::Handled; }
             return HR::Unhandled;
         });
         auto route = [&](const Request& q, Response& r) {
             try { service.handle(q,r); }
-            catch (...) { error(r,400,"invalid_request"); }
+            catch (const std::invalid_argument&) { error(r,400,"invalid_request"); }
+            catch (const Json::exception&) { error(r,400,"invalid_request"); }
+            catch (...) { error(r,500,"internal_error"); }
         };
         server.Get("/.*",route); server.Post("/.*",route);
         server.set_error_handler([](const Request&,Response& r) {
+            if (!r.body.empty()) return HR::Unhandled;
             auto status = r.status >= 400 && r.status < 600 ? r.status : 400;
             error(r,status,"request_rejected");
+            return HR::Handled;
         });
         sigset_t signals;
         sigemptyset(&signals);

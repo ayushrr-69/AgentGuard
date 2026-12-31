@@ -55,6 +55,28 @@ before the complete runs.
 
 ## Investigation notes
 
+## Focused backend corrections
+
+The correction revision passed 279/279 locally in Debug, ASan/UBSan and
+TSan. All builds and CTest commands exited 0. TSan used process-local
+`setarch -R`. Final logs are `test-focused-corrections.log` in the three
+build directories above. The incompatible sanitizer configure was rejected.
+
+| Finding | Regression evidence |
+| --- | --- |
+| F1 | RotationPreservesQuotaAndRevocationBypassesIt, CooldownAndExpiryAreBounded, ManagementHTTPS.quota_and_logout, rate_and_capacity |
+| F2 | ManagementHTTPS.restore_and_typed_errors checks fresh cookie-only restoration and concurrent calls |
+| F3 | ManagementHTTPS.restore_and_typed_errors, unavailable_classification, complete_framing check codes and bounded observations |
+| F4 | ManagementHTTPS.queue_overflow_and_recovery, idle_handshake_header_body_and_shutdown, complete_framing check saturation, recovery, idle clients and framing |
+
+The first focused run exposed a rotation activity timestamp issue in the
+clock test. Rotation now updates idle activity while retaining the original
+absolute expiry and request window. The corrected full suites passed.
+The pinned library bounds individual waits and parsing sizes. Its server
+resets the stream maximum timeout after headers, and its public server API
+does not establish a total request deadline. Slow-drip traffic remains a
+deployment risk. Testing is restricted to controlled synthetic local use.
+
 The initial focused test run had one incorrect test timeline for the
 eight-hour expiry boundary. It was corrected and the full suites were run.
 An initial binary symbol inspection found that the read library linked the

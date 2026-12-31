@@ -240,7 +240,9 @@ if(BUILD_TESTING)
                 COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_boundary_test.py
                     ${CMAKE_NM} $<TARGET_FILE:agentguard_management>)
             foreach(case IN ITEMS permissions_low permissions_midlow permissions_midhigh permissions_high
-                    auth_boundary cursor rate_and_capacity tls_and_framing slow_clients_and_shutdown)
+                    auth_boundary cursor rate_and_capacity tls_and_framing slow_clients_and_shutdown
+                    restore_and_typed_errors quota_and_logout unavailable_classification complete_framing
+                    queue_overflow_and_recovery idle_handshake_header_body_and_shutdown)
                 add_test(NAME ManagementHTTPS.${case}
                     COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_https_test.py
                         $<TARGET_FILE:management_test_server> $<TARGET_FILE:management_fixture>

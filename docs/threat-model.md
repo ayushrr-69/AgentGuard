@@ -118,3 +118,11 @@ header validation occurs after parsing. Per-I/O timeouts do not guarantee an
 absolute deadline against slow-drip clients. Four workers and sixteen queued
 connections bound concurrent work. See [the backend contract](m6a-backend.md)
 for residual deployment obligations.
+
+Host-only cookies are scoped to a host, not a port. Another service on the
+same host can receive cookies sent to its port. The operator must trust the
+local deployment environment. Origin checks and CSRF do not isolate hostile
+local processes. Restrict this service to controlled synthetic local testing.
+The pinned server clears the stream maximum timeout after header parsing
+and exposes no server-wide absolute deadline through the configured API.
+Slow progress can therefore extend an individual request beyond five seconds.

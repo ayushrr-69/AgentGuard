@@ -146,17 +146,27 @@ std::string Authority::digest(const std::string& value) const {
     sodium_memzero(out.data(),out.size());
     return hex.data();
 }
+std::string Authority::csrf_value(const std::string& token) const {
+    return digest("agentguard:session-csrf:v1:"+token);
+}
 bool Authority::valid_session(const Session& s, std::int64_t t) const {
     return t >= s.created && t >= s.touched && t-s.created < 8*60*60*1000LL &&
            t-s.touched < 15*60*1000LL;
 }
 void Authority::prune(std::int64_t t) {
-    for (auto it = sessions_.begin(); it != sessions_.end();)
-        if (!valid_session(it->second,t)) it = sessions_.erase(it); else ++it;
+    for (auto it = expired_.begin(); it != expired_.end();)
+        if (t >= it->second) it = expired_.erase(it); else ++it;
+    for (auto it = sessions_.begin(); it != sessions_.end();) {
+        if (!valid_session(it->second,t)) {
+            if (expired_.size() >= 256) expired_.erase(expired_.begin());
+            expired_[it->first] = t+900000;
+            it = sessions_.erase(it);
+        } else ++it;
+    }
     for (auto it = pre_.begin(); it != pre_.end();)
         if (t >= it->second.expires) it = pre_.erase(it); else ++it;
     for (auto it = rates_.begin(); it != rates_.end();)
-        if (t-it->second.start >= 60000) it = rates_.erase(it); else ++it;
+        if (t-it->second.start >= 60000 && t >= it->second.cooldown) it = rates_.erase(it); else ++it;
 }
 Issued Authority::prelogin() {
     std::lock_guard lock(mutex_);
@@ -168,12 +178,15 @@ Issued Authority::prelogin() {
 }
 Issued Authority::issue(const Operator& op, std::int64_t t) {
     if (sessions_.size() >= session_cap_) return {};
-    Issued out{random_token(),random_token()};
-    sessions_.emplace(digest(out.token), Session{op.id,digest(out.csrf),op.permissions,t,t,0,t});
+    Issued out{random_token(),{}};
+    out.csrf = csrf_value(out.token);
+    sessions_.emplace(digest(out.token), Session{op.id,digest("csrf-check:"+out.csrf),op.permissions,t,t,0,t});
     return out;
 }
 std::optional<Issued> Authority::login(const std::string& pre, const std::string& csrf,
-    const std::string& id, const std::string& password, const std::string& source, const std::string& old) {
+    const std::string& id, const std::string& password, const std::string& source, const std::string& old,
+    bool* limited) {
+    if (limited) *limited = false;
     std::unique_lock lock(mutex_);
     auto t = clock_(); prune(t);
     if (!token_ok(pre) || !token_ok(csrf)) return {};
@@ -181,17 +194,24 @@ std::optional<Issued> Authority::login(const std::string& pre, const std::string
     if (it == pre_.end() || !equal(it->second.csrf,digest(csrf))) return {};
     pre_.erase(it);
     // Both keys are bounded and keyed; unknown IDs consume the same limiter.
+    if (source.size() > 64 || id.size() > 64 || password.size() > 256 || !id_ok(id)) return {};
+    if (verifying_ >= 2) { if (limited) *limited = true; return {}; }
     auto source_key = digest("source:"+source);
     auto account_key = digest("account:"+id);
-    if (source.size() > 64 || id.size() > 64 || password.size() > 256 || !id_ok(id) ||
-        verifying_ >= 2 || rates_.size() > 254) return {};
-    auto admit = [&](const std::string& key) {
-        auto [r, inserted] = rates_.try_emplace(key,Rate{t,0});
-        (void)inserted;
-        return ++r->second.count <= 5;
+    auto blocked = [&](const std::string& key) {
+        auto r = rates_.find(key);
+        return r != rates_.end() && (r->second.count >= 5 || t < r->second.cooldown);
     };
-    bool source_ok = admit(source_key), account_ok = admit(account_key);
-    if (!source_ok || !account_ok) return {};
+    const auto needed = static_cast<std::size_t>(!rates_.contains(source_key)) +
+                        static_cast<std::size_t>(!rates_.contains(account_key));
+    if (blocked(source_key) || blocked(account_key) || rates_.size()+needed > 256) {
+        if (limited) *limited = true;
+        return {};
+    }
+    auto source_it = rates_.try_emplace(source_key,Rate{t,0,0,0}).first;
+    auto account_it = rates_.try_emplace(account_key,Rate{t,0,0,0}).first;
+    ++source_it->second.count; ++account_it->second.count;
+    const auto source_start = source_it->second.start, account_start = account_it->second.start;
     auto op = std::find_if(operators_.begin(),operators_.end(),[&](const Operator& x){ return x.id == id; });
     bool known = op != operators_.end();
     std::string verifier = known ? op->verifier : dummy_;
@@ -199,43 +219,67 @@ std::optional<Issued> Authority::login(const std::string& pre, const std::string
     int rc = crypto_pwhash_str_verify(verifier.c_str(),password.data(),password.size());
     sodium_memzero(verifier.data(),verifier.size());
     lock.lock(); --verifying_;
-    if (!known || rc != 0) return {};
+    if (!known || rc != 0) {
+        auto failed = [&](const std::string& key, std::int64_t start) {
+            auto r = rates_.find(key);
+            if (r != rates_.end() && r->second.start == start && ++r->second.failures >= 5)
+                r->second.cooldown = clock_()+900000;
+        };
+        failed(source_key,source_start); failed(account_key,account_start);
+        return {};
+    }
     t = clock_(); prune(t);
     if (token_ok(old)) sessions_.erase(digest(old));
     auto result = issue(*op,t);
     if (result.token.empty()) return {};
     return result;
 }
-std::optional<Session> Authority::authenticate(const std::string& token) {
+std::optional<Session> Authority::authenticate(const std::string& token, bool* limited,
+                                              bool* expired, bool revoke_only) {
+    if (limited) *limited = false;
+    if (expired) *expired = false;
     if (!token_ok(token)) return {};
     std::lock_guard lock(mutex_);
     auto t = clock_(); prune(t);
     auto it = sessions_.find(digest(token));
-    if (it == sessions_.end()) return {};
+    if (it == sessions_.end()) {
+        if (expired) *expired = expired_.contains(digest(token));
+        return {};
+    }
     auto& s = it->second;
+    if (revoke_only) return s; // logout still requires a valid CSRF value
     if (t-s.window >= 60000) { s.window = t; s.requests = 0; }
-    if (s.requests >= 60) return {};
+    if (s.requests >= 60) { if (limited) *limited = true; return {}; }
     ++s.requests; s.touched = t;
     return s;
+}
+std::optional<std::string> Authority::restore_csrf(const std::string& token) {
+    if (!token_ok(token)) return {};
+    std::lock_guard lock(mutex_);
+    prune(clock_());
+    if (!sessions_.contains(digest(token))) return {};
+    return csrf_value(token);
 }
 bool Authority::csrf(const std::string& token, const std::string& value) {
     if (!token_ok(token) || !token_ok(value)) return false;
     std::lock_guard lock(mutex_);
     auto t = clock_(); prune(t);
     auto it = sessions_.find(digest(token));
-    return it != sessions_.end() && equal(it->second.csrf_digest,digest(value));
+    return it != sessions_.end() && equal(it->second.csrf_digest,digest("csrf-check:"+value));
 }
 std::optional<Issued> Authority::rotate(const std::string& token, const std::string& value) {
     if (!token_ok(token) || !token_ok(value)) return {};
     std::lock_guard lock(mutex_);
     auto t = clock_(); prune(t);
     auto it = sessions_.find(digest(token));
-    if (it == sessions_.end() || !equal(it->second.csrf_digest,digest(value))) return {};
-    const auto created = it->second.created;
-    Operator op{it->second.operator_id,{},it->second.permissions};
+    if (it == sessions_.end() || !equal(it->second.csrf_digest,digest("csrf-check:"+value))) return {};
+    Session previous = it->second;
+    previous.touched = t;
     sessions_.erase(it);
-    auto result = issue(op,t);
-    if (!result.token.empty()) sessions_.at(digest(result.token)).created = created;
+    Issued result{random_token(),{}};
+    result.csrf = csrf_value(result.token);
+    previous.csrf_digest = digest("csrf-check:"+result.csrf);
+    sessions_.emplace(digest(result.token),std::move(previous));
     return result;
 }
 bool Authority::logout(const std::string& token, const std::string& value) {
@@ -243,7 +287,7 @@ bool Authority::logout(const std::string& token, const std::string& value) {
     std::lock_guard lock(mutex_);
     auto t = clock_(); prune(t);
     auto it = sessions_.find(digest(token));
-    if (it == sessions_.end() || !equal(it->second.csrf_digest,digest(value))) return false;
+    if (it == sessions_.end() || !equal(it->second.csrf_digest,digest("csrf-check:"+value))) return false;
     sessions_.erase(it); return true;
 }
 std::string Authority::seal(const std::string& token, const std::string& value) const {

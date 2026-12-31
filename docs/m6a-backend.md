@@ -66,42 +66,78 @@ restrictive security headers. No static files are served yet.
 | GET /api/v1/auth/session | Returns authenticated operator and server-selected permissions. |
 | POST /api/v1/auth/rotate | Empty body, session cookie and CSRF header. Rotates token and CSRF without extending absolute lifetime. |
 | POST /api/v1/auth/logout | Empty body, session cookie and CSRF header. Revokes the session. |
+| POST /api/v1/auth/restore | Empty body, exact Origin, session cookie and X-AgentGuard-Request: 1. Returns the session CSRF value without rotating the session. |
 | GET /api/v1/overview | Only permitted ledger summaries. Gateway and model status unavailable. |
 | GET /api/v1/audit | Requires global audit permission. Optional correlation and opaque next cursor. |
 | GET /api/v1/approvals | Requires global approvals permission. Persisted pending does not establish eligibility. |
 | GET /api/v1/budgets | Requires global budgets permission. Bounded accounts and reservation counts. |
 | GET /api/v1/policy | Requires policy permission. Unavailable without an acknowledged runtime snapshot. |
 
-Authentication failures are generic. Invalid requests return 400, missing
-sessions 401, forbidden projections 403, capacity 429 where applicable, and
-unavailable sources 503. Error bodies contain sanitized codes. Audit cursors
+Login failures are generic. Invalid requests return 400, missing or expired
+sessions 401, forbidden projections or failed CSRF checks 403, rate exhaustion
+429, and unavailable sources 503. Parser errors use a generic code. Source
+errors include availability and observation time. Range requests are rejected.
+Error bodies contain sanitized codes. Audit cursors
 are keyed to the session and filter. Pages retain the captured sequence
 upper bound. Responses never contain document payloads or gateway credentials.
+
+After a page reload, POST to `/api/v1/auth/restore` with the browser's
+same-origin credentials and `X-AgentGuard-Request: 1`. Keep the returned
+`csrf` value in memory and send it as `X-CSRF-Token` on logout or rotation.
+The HttpOnly cookie stays in the browser. No local storage is needed.
+For example, a same-origin client can restore its in-memory value with
+
+```js
+const response = await fetch("/api/v1/auth/restore", {
+  method: "POST",
+  credentials: "same-origin",
+  headers: { "X-AgentGuard-Request": "1" }
+});
+if (!response.ok) throw new Error("Session restoration failed");
+const { csrf } = await response.json();
+```
+
+An example forbidden response is HTTP 403 with `{"error":"forbidden"}`.
+An unavailable source returns HTTP 503 with `error`, `availability` and
+`observed_ms` fields. A rate-limited request returns HTTP 429 with
+`{"error":"rate_limited"}`. An expired session returns HTTP 401 with
+`{"error":"session_expired"}` while its bounded diagnostic record exists.
 
 ## Sessions and request boundary
 
 The session cookie is Secure, HttpOnly, SameSite=Strict, Path=/, with no Domain.
-Random 256-bit tokens are stored as keyed digests. CSRF tokens are independently
-random and checked against keyed digests. Pre-login tokens expire after two
+Random 256-bit tokens are stored as keyed digests. Session CSRF values use
+a domain-separated keyed hash of the token and a separate verification digest.
+Restoration requires exact Origin and the custom header, and returns the same
+CSRF value until rotation or expiry. Pre-login tokens are independently random
+and expire after two
 minutes and are single-use. Sessions expire after 15 minutes idle and eight
 hours absolute. The process caps sessions and pre-sessions at 128, login
 verification at two concurrent Argon2id operations, and login attempts at five
-per source and account per minute. The bounded limiter includes unknown
-accounts. Session reads are capped at 60 per minute. Session state and
-permissions are protected by a mutex. Permission changes require restart.
+per source and account per fixed 60-second window. Five failed verifications
+trigger a 15-minute cooldown. The bounded limiter includes unknown accounts.
+Session requests are capped at 60 per fixed 60-second window. Rotation retains
+the count, window and original expiry. CSRF-authorized logout bypasses the
+quota. Expired-token diagnostics retain at most 256 digests for 15 minutes.
+Session state and permissions are protected by a mutex. Permission changes
+require restart. Local callers can exhaust limiter and worker capacity.
 The browser must keep CSRF values in memory and never store session tokens.
 
 The HTTP library checks framing before routing and bounds header field length
 and count. The application rejects transfer encoding, content encoding,
 duplicate security headers, mismatched Host/Origin and unexpected bodies.
-The 8 KiB aggregate header check occurs after parsing. The library can allocate
-up to the field/count limits before that check. Four workers and sixteen queued
+The 8 KiB aggregate header check occurs after parsing. The library checks
+the 2048-byte field length after reading each line and has a separate
+32768-byte line limit. Its header count is capped at 32. Four workers and sixteen queued
 connections bound concurrent work. Five-second read/write timeouts bound
 individual I/O waits. They do not establish an absolute request deadline;
 slow-drip clients can occupy workers longer. An independently verified absolute
 deadline or additional trusted front-end boundary is a deployment obligation.
 TLS handshake and parser behavior depend on the pinned library and OpenSSL.
 No proxy headers are trusted by this application.
+Host-only cookies are not isolated by port. The HTTPS origin and other
+services on the host must be trusted. Deployment remains restricted to
+controlled synthetic local testing.
 
 ## Synthetic verification
 

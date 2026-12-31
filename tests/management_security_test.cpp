@@ -68,3 +68,48 @@ TEST(ManagementSecurity, SessionCapacityAndRevocation) {
     EXPECT_TRUE(login());
     EXPECT_FALSE(a.authenticate(first->token));
 }
+TEST(ManagementSecurity, RotationPreservesQuotaAndRevocationBypassesIt) {
+    ASSERT_GE(sodium_init(),0);
+    std::array<char,crypto_pwhash_STRBYTES> hash{};
+    ASSERT_EQ(crypto_pwhash_str_alg(hash.data(),"synthetic",9,2,65536ULL*1024,
+                                  crypto_pwhash_ALG_ARGON2ID13),0);
+    std::int64_t t=100;
+    Authority a({Operator{"operator",hash.data(),{}}},[&]{return t;});
+    auto pre=a.prelogin();
+    auto session=a.login(pre.token,pre.csrf,"operator","synthetic","local",{});
+    ASSERT_TRUE(session);
+    for (int i=0;i<59;++i) ASSERT_TRUE(a.authenticate(session->token));
+    auto rotated=a.rotate(session->token,session->csrf);
+    ASSERT_TRUE(rotated);
+    EXPECT_EQ(a.restore_csrf(rotated->token),std::optional<std::string>(rotated->csrf));
+    EXPECT_FALSE(a.restore_csrf(session->token));
+    ASSERT_TRUE(a.authenticate(rotated->token));
+    bool limited=false, expired=false;
+    EXPECT_FALSE(a.authenticate(rotated->token,&limited,&expired));
+    EXPECT_TRUE(limited);
+    EXPECT_FALSE(expired);
+    EXPECT_TRUE(a.authenticate(rotated->token,nullptr,nullptr,true));
+    EXPECT_FALSE(a.logout(rotated->token,"bad"));
+    EXPECT_TRUE(a.logout(rotated->token,rotated->csrf));
+    EXPECT_FALSE(a.restore_csrf(rotated->token));
+}
+TEST(ManagementSecurity, CooldownAndExpiryAreBounded) {
+    ASSERT_GE(sodium_init(),0);
+    std::int64_t t=100;
+    Authority a({},[&]{return t;});
+    for (int i=0;i<5;++i) {
+        auto p=a.prelogin();
+        bool limited=false;
+        EXPECT_FALSE(a.login(p.token,p.csrf,"unknown","wrong","local",{},&limited));
+        EXPECT_FALSE(limited);
+    }
+    t+=60001;
+    auto p=a.prelogin();
+    bool limited=false;
+    EXPECT_FALSE(a.login(p.token,p.csrf,"unknown","wrong","local",{},&limited));
+    EXPECT_TRUE(limited);
+    t+=900000;
+    p=a.prelogin(); limited=false;
+    EXPECT_FALSE(a.login(p.token,p.csrf,"unknown","wrong","local",{},&limited));
+    EXPECT_FALSE(limited);
+}

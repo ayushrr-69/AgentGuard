@@ -1,8 +1,10 @@
 """Synthetic verified-TLS integration tests. No system trust changes."""
 import http.client
+import concurrent.futures
 import json
 import os
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -72,6 +74,8 @@ class ManagementHTTPS(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(timeout=10)
+                self.fail("management service failed to shut down gracefully")
+        self.assertEqual(self.proc.returncode, 0, "management service exited unexpectedly")
 
     def request(self, method, path, data=None, cookie=None, csrf=None, headers=None):
         h = {"Host": self.host}
@@ -193,7 +197,165 @@ class ManagementHTTPS(unittest.TestCase):
     def test_rate_and_capacity(self):
         for _ in range(5):
             self.assertEqual(self.login(1, "wrong")[0], 401)
-        self.assertEqual(self.login(1)[0], 401)
+        self.assertEqual(self.login(1)[0], 429)
+
+    def test_restore_and_typed_errors(self):
+        def expect(method, path, status, body, **kwargs):
+            actual, data, _, headers = self.request(method, path, **kwargs)
+            self.assertEqual((actual, data), (status, body))
+            self.assertEqual(headers["Cache-Control"], "no-store")
+        expect("GET", "/api/v1/audit", 401, {"error": "unauthenticated"})
+        _, cookie, csrf = self.login(1)
+        expect("GET", "/api/v1/approvals", 403, {"error": "forbidden"}, cookie=cookie)
+        expect("GET", "/api/v1/audit?cursor=bad", 400, {"error": "invalid_cursor"}, cookie=cookie)
+        expect("GET", "/api/v1/audit?unknown=x", 400, {"error": "invalid_query"}, cookie=cookie)
+        expect("GET", "/api/v1/audit", 400, {"error": "range_unsupported"},
+               cookie=cookie, headers={"Range": "bytes=0-1"})
+        expect("POST", "/api/v1/auth/logout", 403, {"error": "csrf_failed"}, cookie=cookie, csrf="bad")
+        expect("POST", "/api/v1/auth/restore", 403, {"error": "csrf_failed"}, cookie=cookie)
+        expect("POST", "/api/v1/auth/restore", 400, {"error": "invalid_request"}, cookie=cookie,
+               headers={"Origin": "https://evil.invalid", "X-AgentGuard-Request": "1"})
+        expect("POST", "/api/v1/auth/restore", 401, {"error": "unauthenticated"},
+               headers={"X-AgentGuard-Request": "1"})
+        # A new client has only the HttpOnly cookie, with no previous CSRF state.
+        def restore(_):
+            return self.request("POST", "/api/v1/auth/restore", cookie=cookie,
+                                headers={"X-AgentGuard-Request": "1"})[:2]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            restored = list(pool.map(restore, range(12)))
+        self.assertTrue(all(x == (200, {"csrf": csrf}) for x in restored))
+        status, data, _, _ = self.request("POST", "/api/v1/auth/rotate", cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 200)
+        expect("POST", "/api/v1/auth/restore", 401, {"error": "unauthenticated"}, cookie=cookie,
+               headers={"X-AgentGuard-Request": "1"})
+
+    def test_quota_and_logout(self):
+        _, cookie, csrf = self.login(1)
+        for _ in range(59):
+            self.assertEqual(self.request("GET", "/api/v1/auth/session", cookie=cookie)[0], 200)
+        status, data, cookies, _ = self.request("POST", "/api/v1/auth/rotate", cookie=cookie, csrf=csrf)
+        self.assertEqual(status, 200)
+        jar = SimpleCookie()
+        for item in cookies:
+            jar.load(item)
+        rotated = "__Host-agentguard=" + jar["__Host-agentguard"].value
+        self.assertEqual(self.request("GET", "/api/v1/auth/session", cookie=rotated)[:2],
+                         (429, {"error": "rate_limited"}))
+        self.assertEqual(self.request("POST", "/api/v1/auth/rotate", cookie=rotated, csrf=data["csrf"])[:2],
+                         (429, {"error": "rate_limited"}))
+        self.assertEqual(self.request("POST", "/api/v1/auth/logout", cookie=rotated, csrf=data["csrf"])[:2],
+                         (200, {"logged_out": True}))
+        self.assertEqual(self.request("GET", "/api/v1/auth/session", cookie=rotated)[:2],
+                         (401, {"error": "unauthenticated"}))
+
+    def test_unavailable_classification(self):
+        _, cookie, _ = self.login(15)
+        status, body, _, _ = self.request("GET", "/api/v1/policy", cookie=cookie)
+        self.assertEqual(status, 503)
+        self.assertEqual((body["error"], body["availability"]), ("source_unavailable", "unavailable"))
+        self.assertGreater(body["observed_ms"], 0)
+        with sqlite3.connect(self.db) as db:
+            db.execute("PRAGMA user_version=999")
+        status, body, _, _ = self.request("GET", "/api/v1/audit", cookie=cookie)
+        self.assertEqual(status, 503)
+        self.assertEqual((body["error"], body["availability"]), ("source_unavailable", "incompatible_schema"))
+        self.assertGreater(body["observed_ms"], 0)
+        self.assertNotIn(str(self.db), json.dumps(body))
+
+    def raw_tls(self):
+        raw = socket.create_connection(("127.0.0.1", self.port), timeout=4)
+        return self.context.wrap_socket(raw, server_hostname="127.0.0.1")
+
+    def test_complete_framing(self):
+        _, cookie, _ = self.login(1)
+        cases = [
+            ("Content-Length: 0\r\nContent-Length: 0\r\n", ""),
+            ("Content-Length: 1\r\nContent-Length: 2\r\n", "x"),
+            ("Content-Length: 0\r\nTransfer-Encoding: chunked\r\n", "0\r\n\r\n"),
+            ("X-CSRF-Token: a\r\nX-CSRF-Token: a\r\n", ""),
+            ("Origin: " + self.origin + "\r\nOrigin: " + self.origin + "\r\n", ""),
+            ("Content-Length: 1\r\n", "x"),
+            ("X-Large: " + "a" * 3000 + "\r\n", ""),
+        ]
+        for extra, body in cases:
+            with self.raw_tls() as tls:
+                wire = ("GET /api/v1/auth/session HTTP/1.1\r\nHost: " + self.host +
+                        "\r\nCookie: " + cookie + "\r\n" + extra + "\r\n" + body)
+                tls.sendall(wire.encode())
+                try:
+                    response = tls.recv(4096)
+                except (ConnectionResetError, ssl.SSLEOFError):
+                    response = b""
+                self.assertNotIn(b" 200 ", response)
+
+    def occupied_workers(self):
+        clients = []
+        try:
+            for _ in range(4):
+                tls = self.raw_tls()
+                tls.sendall(b"GET /api/v1/overview HTTP/1.1\r\n")
+                clients.append(tls)
+            return clients
+        except BaseException:
+            for client in clients:
+                client.close()
+            raise
+
+    def test_queue_overflow_and_recovery(self):
+        clients = self.occupied_workers()
+        queued = []
+        try:
+            for _ in range(16):
+                queued.append(socket.create_connection(("127.0.0.1", self.port), timeout=4))
+            with socket.create_connection(("127.0.0.1", self.port), timeout=4) as overflow:
+                overflow.settimeout(4)
+                try:
+                    self.assertEqual(overflow.recv(1), b"")
+                except ConnectionResetError:
+                    pass
+            for client in clients:
+                client.close()
+            clients.clear()
+            # All sixteen admitted sockets can complete a verified TLS request.
+            for raw in queued:
+                with self.context.wrap_socket(raw, server_hostname="127.0.0.1") as tls:
+                    tls.sendall(("GET /api/v1/auth/session HTTP/1.1\r\nHost: " +
+                                 self.host + "\r\n\r\n").encode())
+                    self.assertIn(b" 401 ", tls.recv(4096))
+            queued.clear()
+            self.assertEqual(self.request("GET", "/api/v1/auth/session")[:2],
+                             (401, {"error": "unauthenticated"}))
+        finally:
+            for client in clients + queued:
+                client.close()
+
+    def test_idle_handshake_header_body_and_shutdown(self):
+        raw = socket.create_connection(("127.0.0.1", self.port), timeout=4)
+        header, body = self.raw_tls(), self.raw_tls()
+        try:
+            header.sendall(b"GET /api/v1/overview HTTP/1.1\r\n")
+            body.sendall(("POST /api/v1/auth/init HTTP/1.1\r\nHost: " + self.host +
+                          "\r\nOrigin: " + self.origin + "\r\nContent-Length: 10\r\n\r\nx").encode())
+            # The three idle operations must terminate without a successful response.
+            for client in (raw, header, body):
+                client.settimeout(12)
+                try:
+                    response = client.recv(4096)
+                except (ConnectionResetError, ssl.SSLError):
+                    response = b""
+                self.assertNotIn(b" 200 ", response)
+        finally:
+            for client in (raw, header, body):
+                client.close()
+        clients = self.occupied_workers()
+        queued = [socket.create_connection(("127.0.0.1", self.port), timeout=4) for _ in range(4)]
+        try:
+            self.proc.terminate()
+        finally:
+            for client in clients + queued:
+                client.close()
+        self.proc.wait(timeout=20)
+        self.assertEqual(self.proc.returncode, 0)
 
     def test_tls_and_framing(self):
         with socket.create_connection(("127.0.0.1", self.port), timeout=3) as raw:

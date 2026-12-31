@@ -27,8 +27,11 @@ public:
     Issued prelogin();
     std::optional<Issued> login(const std::string& pre, const std::string& csrf,
                                const std::string& id, const std::string& password,
-                               const std::string& source, const std::string& old_token);
-    std::optional<Session> authenticate(const std::string& token);
+                               const std::string& source, const std::string& old_token,
+                               bool* limited = nullptr);
+    std::optional<Session> authenticate(const std::string& token, bool* limited = nullptr,
+                                        bool* expired = nullptr, bool revoke_only = false);
+    std::optional<std::string> restore_csrf(const std::string& token);
     bool csrf(const std::string& token, const std::string& value);
     std::optional<Issued> rotate(const std::string& token, const std::string& csrf);
     bool logout(const std::string& token, const std::string& csrf);
@@ -38,18 +41,20 @@ public:
     static std::vector<Operator> load_operators(const std::string& path);
 private:
     struct Pre { std::string csrf; std::int64_t expires; };
-    struct Rate { std::int64_t start; unsigned count; };
+    struct Rate { std::int64_t start; unsigned count, failures; std::int64_t cooldown; };
     mutable std::mutex mutex_;
     std::array<unsigned char, crypto_generichash_KEYBYTES> key_{};
     std::vector<Operator> operators_;
     Clock clock_;
     std::string dummy_;
     std::map<std::string, Session> sessions_;
+    std::map<std::string, std::int64_t> expired_;
     std::map<std::string, Pre> pre_;
     std::map<std::string, Rate> rates_;
     unsigned verifying_ = 0;
     const std::size_t session_cap_;
     std::string digest(const std::string&) const;
+    std::string csrf_value(const std::string&) const;
     void prune(std::int64_t);
     bool valid_session(const Session&, std::int64_t) const;
     Issued issue(const Operator&, std::int64_t);
