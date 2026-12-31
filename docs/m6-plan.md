@@ -1,8 +1,11 @@
 # M6 implementation plan
 
-Status is planning only. Each stage requires independent review before the
-next begins. No management server, browser application or new dependency is
-implemented by this plan.
+M6A has a read-only C++ projection foundation under review. The
+[security design](m6a-management-security.md) and
+[dependency preflight](m6a-dependency-preflight.md) describe the proposed
+service and frontend. No management server, browser application or new
+dependency is installed. Each stage requires independent review before the
+next begins.
 
 ## Existing boundaries
 
