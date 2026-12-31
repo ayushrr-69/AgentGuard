@@ -1,4 +1,7 @@
 #include "agentguard/management_read.hpp"
+#include "agentguard/approval.hpp"
+#include "../storage/schema.hpp"
+#include "../storage/validation.hpp"
 
 #include <sqlite3.h>
 #include <algorithm>
@@ -18,19 +21,15 @@ std::int64_t now() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
-bool identifier(std::string_view s, std::size_t max = 128) {
-    return !s.empty() && s.size() <= max && std::all_of(s.begin(), s.end(), [](char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-               (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' ||
-               c == '@' || c == '+';
-    });
-}
+namespace validation = storage::validation;
 void valid(bool condition) { if (!condition) fail(A::incompatible_schema); }
 struct Database {
     sqlite3* db = nullptr;
     int steps = 0;
+    int step_limit = 1000;
     static int progress(void* p) {
-        return ++static_cast<Database*>(p)->steps > 1000;
+        auto& db = *static_cast<Database*>(p);
+        return ++db.steps > db.step_limit;
     }
     explicit Database(const std::string& path) {
         if (path.empty() || path.front() != '/' || path.find('\0') != path.npos) fail();
@@ -123,7 +122,26 @@ void table(Database& db, const char* name, std::initializer_list<Column> columns
     valid(!s.row());
 }
 void schema(Database& db) {
-    valid(scalar(db, "PRAGMA application_id") == 0x41474744 && scalar(db, "PRAGMA user_version") == 5);
+    namespace ddl = storage::schema;
+    valid(scalar(db, "PRAGMA application_id") == ddl::application_id &&
+          scalar(db, "PRAGMA user_version") == ddl::schema_version);
+    // Match the same exact DDL as Store, including constraints and indexes.
+    valid(scalar(db, "SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") == 13);
+    const std::pair<const char*, const char*> expected[] = {
+        {"state_records", ddl::state_sql}, {"audit_events", ddl::audit_v3_sql},
+        {"audit_correlation", ddl::index_sql}, {"approval_requests", ddl::requests_sql},
+        {"approvals", ddl::approvals_sql}, {"approval_clock", ddl::clock_sql},
+        {"budget_config", ddl::config_sql}, {"budget_accounts", ddl::accounts_sql},
+        {"reservations", ddl::reservations_sql}, {"reservation_principal", ddl::principal_index_sql},
+        {"reservation_document", ddl::document_index_sql}, {"dispatch_intents", ddl::intents_sql},
+        {"unresolved_intents", ddl::intent_index_sql}
+    };
+    for (const auto& [name, sql] : expected) {
+        Statement s(db, "SELECT sql FROM sqlite_schema WHERE name=?1");
+        s.text(1, name);
+        valid(s.row() && s.string(0, 4096) == sql && !s.row());
+    }
+    valid(scalar(db, "PRAGMA page_count") <= 16384);
 }
 void audit_schema(Database& db) {
     table(db, "audit_events", {{"sequence","INTEGER"},{"correlation","TEXT"},{"kind","INTEGER"},
@@ -172,14 +190,14 @@ Observation<AuditPage> Reader::audit(Permissions p, std::size_t limit,
         AuditPage page{{}, {}, upper};
         while (s.row()) {
             const auto seq = s.integer(0);
-            if (page.records.size() == limit) {
-                page.next = AuditCursor{page.records.back().sequence, upper, correlation_filter};
-                break;
-            }
             auto correlation = s.string(1, 32);
             const auto k = s.integer(2), o = s.integer(3), t = s.integer(4);
             valid(seq > (page.records.empty() ? (cursor ? cursor->after : 0) : page.records.back().sequence)
                   && seq <= upper && hex_id(correlation) && event_valid(k, o) && t > 0);
+            if (page.records.size() == limit) {
+                page.next = AuditCursor{page.records.back().sequence, upper, correlation_filter};
+                break;
+            }
             page.records.push_back({seq, {std::move(correlation), static_cast<storage::AuditKind>(k),
                                           static_cast<storage::AuditOutcome>(o), t}});
         }
@@ -200,7 +218,8 @@ Observation<BoundedList<PendingApproval>> Reader::pending(Permissions p) const {
             if (out.items.size() == max_page) { out.truncated = true; break; }
             auto issuer = s.string(0), subject = s.string(1), request = s.string(2, 64);
             const auto expires = s.integer(3);
-            valid(identifier(issuer) && identifier(subject) && identifier(request, 64) && expires > 0
+            valid(validation::principal_part(issuer) && validation::principal_part(subject) &&
+                  validation::identifier(request, approval::max_request_id) && expires > 0
                   && s.string(4).empty() && s.string(5).empty());
             out.items.push_back({{std::move(issuer), std::move(subject)}, std::move(request), expires});
         }
@@ -221,8 +240,8 @@ Observation<BoundedList<BudgetAccount>> Reader::accounts(Permissions p) const {
             const auto scope = s.integer(0);
             auto issuer = s.string(1), subject = s.string(2), doc = s.string(3);
             const auto limit = s.integer(4), spent = s.integer(5), reserved = s.integer(6);
-            valid(((scope == 1 && identifier(issuer) && identifier(subject) && doc.empty()) ||
-                   (scope == 2 && issuer.empty() && subject.empty() && identifier(doc))) &&
+            valid(((scope == 1 && validation::principal_part(issuer) && validation::principal_part(subject) && doc.empty()) ||
+                   (scope == 2 && issuer.empty() && subject.empty() && validation::document_id(doc))) &&
                   limit > 0 && limit <= 1000000000 && spent >= 0 && spent <= limit &&
                   reserved >= 0 && reserved <= limit - spent);
             out.items.push_back({static_cast<int>(scope), {std::move(issuer), std::move(subject)},
@@ -238,6 +257,10 @@ Observation<ReservationCounts> Reader::reservations(Permissions p) const {
         table(db, "reservations", {{"id","TEXT"},{"issuer","TEXT"},{"subject","TEXT"},{"request_id","TEXT"},
               {"digest","BLOB"},{"document","TEXT"},{"state","INTEGER"},{"created_ms","INTEGER"},
               {"binding_hash","BLOB"}});
+        // The store caps the ledger at 10,000 rows. Allow a separately bounded
+        // scan for this query only; ordinary queries retain their smaller budget.
+        valid(scalar(db, "SELECT count(*) FROM reservations") <= 10000);
+        db.step_limit = 10000;
         Statement s(db, "SELECT state,count(*) FROM reservations GROUP BY state ORDER BY state");
         ReservationCounts counts;
         while (s.row()) {

@@ -45,3 +45,32 @@ unexplained. Passing this run does not establish its cause. No hosted
 privileged workflow was dispatched. No frontend dependencies were installed.
 See the [security design](m6a-management-security.md) and
 [dependency preflight](m6a-dependency-preflight.md) for remaining gates.
+
+## Read foundation corrections
+
+| Finding | Evidence |
+| --- | --- |
+| F1 exact v5 constraints and indexes | `ManagementRead.RejectsMissingConstraintsAndIndexes` |
+| F1 validate lookahead before continuation | `ManagementRead.ValidatesLookaheadBeforeReturningPage` |
+| F2 durable identifier rules and boundaries | `ManagementRead.UsesDurableCanonicalIdentifiers` |
+| F3 four states at capacity | `ManagementRead.CountsAllStatesAtMaximumLedgerCapacity` |
+| F4 real API records, permissions, truncation, expired pending and unchanged bytes | `ManagementRead.ProjectsRealApprovalAndBudgetRecordsWithoutMutation` |
+
+All profiles were rebuilt with
+`cmake --build /home/ayush/agentguard-build/<profile> --parallel 2`.
+The CTest commands above returned 0 with 257/257 in Debug, ASan/UBSan and
+TSan. Elapsed times were 15.65 s, 31.51 s and 55.36 s. No retries or timeout
+changes were used. Logs are in
+`/home/ayush/agentguard-build/m6a-correction-{debug,asan,tsan}.log`.
+Incompatible sanitizer configuration returned 1 with
+`ASan/UBSan and TSan cannot be enabled together`.
+
+### Capacity reproduction
+
+Run `python3 -B scripts/m6a_capacity_repro.py` from the repository.
+The script uses the shared DDL and indexes with 10,000 synthetic rows in
+memory. On WSL SQLite 3.37.2 the original 1,000-callback limit interrupted
+at callback 1,001. With a limit of 10,000, the query completed at 1,200
+callbacks and returned 2,500 for each state. The callback interval is
+100 SQLite instructions. Other versions and query plans may differ.
+The reader checks the row bound before using the larger query budget.

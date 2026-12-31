@@ -147,3 +147,28 @@ must cover keyboard navigation, focus, accessible labels and pagination.
 M6B and M6C remain unstarted. Cross-UID deployment and the complete web
 boundary require separate verification. The historical intermittent durable
 concurrency failure remains unresolved.
+
+## Read foundation correction contract
+
+Every query checks the exact shared v5 DDL for all 13 named objects, including
+primary keys, uniqueness, CHECK constraints and required indexes. Additional
+objects and altered definitions are rejected. This matches the durable store's
+strict schema contract without opening a writable Store. The lookahead row
+is validated before returning a continuation. This assumes a trusted database
+file and filesystem; DDL checks do not authenticate a hostile SQLite file.
+
+Principal parts, request IDs and document IDs use the same internal validators
+as durable approval and budget operations. Principal parts allow printable
+ASCII including colon. Request IDs use the durable 64-byte limit. Document
+IDs use the durable 128-byte limit and reject reserved names.
+
+The reservation count query has a separate bounded progress allowance of
+10,000 callbacks at 100 SQLite instructions per callback, after checking the
+10,000-row ledger bound. Other queries retain the 1,000-callback allowance.
+The busy timeout remains 50 ms. An interrupted query fails closed.
+
+Persisted pending means state 1 in storage. A past deadline does not change
+that state in this reader and does not establish current approval eligibility.
+The gateway and approval service remain authoritative for expiration, binding
+and authorization. Ledger observations are not gateway health, permission to
+execute, or a guarantee that a live request will succeed.

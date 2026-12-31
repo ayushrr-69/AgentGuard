@@ -1,4 +1,5 @@
 #include "agentguard/management_read.hpp"
+#include "agentguard/budget.hpp"
 
 #include <gtest/gtest.h>
 #include <sqlite3.h>
@@ -153,5 +154,123 @@ TEST(ManagementRead, RejectsUnsupportedJournalMode) {
     EXPECT_EQ(rc, SQLITE_OK);
     EXPECT_EQ(Reader(f.path).audit(all).availability, Availability::incompatible_schema);
     sqlite3_close(writer);
+}
+TEST(ManagementRead, RejectsMissingConstraintsAndIndexes) {
+    Fixture f; f.initialize();
+    f.sql("DROP INDEX audit_correlation");
+    EXPECT_EQ(Reader(f.path).audit(all).availability, Availability::incompatible_schema);
+    Fixture altered; altered.initialize();
+    altered.sql("DROP TABLE audit_events;"
+                "CREATE TABLE audit_events(sequence INTEGER,correlation TEXT NOT NULL,kind INTEGER NOT NULL,"
+                "outcome INTEGER NOT NULL,timestamp_ms INTEGER NOT NULL) STRICT;"
+                "CREATE INDEX audit_correlation ON audit_events(correlation,sequence);"
+                "INSERT INTO audit_events VALUES(1,'00112233445566778899aabbccddeeff',1,1,123),"
+                "(1,'00112233445566778899aabbccddeeff',1,1,124)");
+    EXPECT_EQ(Reader(altered.path).audit(all, 1).availability, Availability::incompatible_schema);
+}
+TEST(ManagementRead, ValidatesLookaheadBeforeReturningPage) {
+    Fixture f; f.initialize();
+    f.sql("PRAGMA ignore_check_constraints=ON;"
+          "INSERT INTO audit_events VALUES(1,'00112233445566778899aabbccddeeff',1,1,123),"
+          "(2,'00112233445566778899aabbccddeeff',1,99,124)");
+    auto page = Reader(f.path).audit(all, 1);
+    EXPECT_EQ(page.availability, Availability::incompatible_schema);
+    EXPECT_FALSE(page.data);
+}
+TEST(ManagementRead, UsesDurableCanonicalIdentifiers) {
+    Fixture f; f.initialize();
+    f.sql("INSERT INTO approvals VALUES('00112233445566778899aabbccddeeff','issuer:local','agent:one',"
+          "'request',zeroblob(32),1,123,'','');"
+          "INSERT INTO budget_accounts VALUES(1,'issuer:local','agent:one','',10,0,0),"
+          "(2,'','','doc-one',10,0,0)");
+    Reader r(f.path);
+    EXPECT_EQ(r.pending(all).availability, Availability::available);
+    EXPECT_EQ(r.accounts(all).availability, Availability::available);
+    f.sql("UPDATE approvals SET request_id='bad request'");
+    EXPECT_EQ(r.pending(all).availability, Availability::incompatible_schema);
+    f.sql("UPDATE approvals SET request_id=printf('%065d',1)");
+    EXPECT_EQ(r.pending(all).availability, Availability::incompatible_schema);
+    f.sql("UPDATE approvals SET request_id=printf('%064d',1)");
+    EXPECT_EQ(r.pending(all).availability, Availability::available);
+    f.sql("UPDATE budget_accounts SET document='CON' WHERE scope=2");
+    EXPECT_EQ(r.accounts(all).availability, Availability::incompatible_schema);
+    f.sql("UPDATE budget_accounts SET document=printf('%0128d',1) WHERE scope=2");
+    EXPECT_EQ(r.accounts(all).availability, Availability::available);
+    f.sql("UPDATE budget_accounts SET document=printf('%0129d',1) WHERE scope=2");
+    EXPECT_EQ(r.accounts(all).availability, Availability::incompatible_schema);
+    f.sql("UPDATE budget_accounts SET document='doc',issuer=char(32) WHERE scope=2;"
+          "UPDATE approvals SET issuer=printf('%0129d',1)");
+    EXPECT_EQ(r.pending(all).availability, Availability::incompatible_schema);
+}
+TEST(ManagementRead, CountsAllStatesAtMaximumLedgerCapacity) {
+    Fixture f; f.initialize();
+    f.sql("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) "
+          "INSERT INTO reservations SELECT printf('%032x',i),'local','agent',printf('r%d',i),"
+          "zeroblob(32),'doc',1+(i%4),123,zeroblob(32) FROM n");
+    auto counts = Reader(f.path).reservations(all);
+    ASSERT_TRUE(counts.data);
+    EXPECT_EQ(counts.data->pending, 2500);
+    EXPECT_EQ(counts.data->succeeded, 2500);
+    EXPECT_EQ(counts.data->no_effect, 2500);
+    EXPECT_EQ(counts.data->uncertain, 2500);
+}
+struct TestClock final : approval::Clock {
+    std::int64_t time = 1000;
+    std::int64_t now_ms() const override { return time; }
+};
+struct TestReviewer final : approval::ApproverAuthority {
+    std::optional<policy::Principal> authorize(std::string_view, std::string_view, bool) const override {
+        return policy::Principal{"local", "reviewer"};
+    }
+};
+struct TestSettlement final : budget::SettlementAuthority {
+    bool authorize(std::string_view, std::string_view, budget::Outcome, bool) const override { return true; }
+};
+TEST(ManagementRead, ProjectsRealApprovalAndBudgetRecordsWithoutMutation) {
+    Fixture f;
+    storage::Store store(f.path);
+    TestClock clock; TestReviewer reviewer; TestSettlement settlement;
+    auto parsed = policy::PolicySnapshot::parse(R"({"schema_version":1,"policy_version":"v1","rules":[
+        {"rule_id":"allow","effect":"allow","principal":{"issuer":"local:issuer","subject":"agent:one"},
+         "tool_id":"document.read","action_id":"read","resource":{"type":"document_id","id":"public"}},
+        {"rule_id":"review","effect":"require_approval","principal":{"issuer":"local:issuer","subject":"agent:one"},
+         "tool_id":"document.read","action_id":"read","resource":{"type":"document_id","id":"review"}}]})");
+    ASSERT_TRUE(std::holds_alternative<policy::PolicySnapshot>(parsed));
+    const auto& policy = std::get<policy::PolicySnapshot>(parsed);
+    approval::Service approvals(store, clock, reviewer);
+    budget::Service budgets(store, clock, settlement,
+        {{{{"local:issuer","agent:one"}, 10}}, {{"public",10},{"review",10}}, {"public","review"}});
+    approval::Action action{{"local:issuer","agent:one"},"document.read","read",
+        {{"document_id","public"}},{{"document_id","public"}},"v1"};
+    auto a = budgets.reserve(action, "r1", policy);
+    auto b = budgets.reserve(action, "r2", policy);
+    auto c = budgets.reserve(action, "r3", policy);
+    auto d = budgets.reserve(action, "r4", policy);
+    budgets.settle(b.id, budget::Outcome::success, "test");
+    budgets.settle(c.id, budget::Outcome::no_effect, "test");
+    budgets.settle(d.id, budget::Outcome::uncertain, "test");
+    action.resources[0].id = "review"; action.arguments[0].second = "review";
+    for (int i = 0; i < 129; ++i)
+        (void)approvals.request(action, "review" + std::to_string(i), policy, 10);
+    clock.time = 2000; // Persisted pending records remain visible after their deadline.
+    const auto before = bytes(f.path);
+    Reader r(f.path);
+    auto pending = r.pending(Permissions{false,true,false,false});
+    ASSERT_TRUE(pending.data);
+    EXPECT_EQ(pending.data->items.size(), 128U);
+    EXPECT_TRUE(pending.data->truncated);
+    EXPECT_LT(pending.data->items[0].expires_ms, clock.time);
+    auto counts = r.reservations(Permissions{false,false,true,false});
+    ASSERT_TRUE(counts.data);
+    EXPECT_EQ(counts.data->pending, 1);
+    EXPECT_EQ(counts.data->succeeded, 1);
+    EXPECT_EQ(counts.data->no_effect, 1);
+    EXPECT_EQ(counts.data->uncertain, 1);
+    EXPECT_EQ(r.audit(Permissions{false,true,true,true}).availability, Availability::forbidden);
+    EXPECT_EQ(r.pending(Permissions{true,false,true,true}).availability, Availability::forbidden);
+    EXPECT_EQ(r.accounts(Permissions{true,true,false,true}).availability, Availability::forbidden);
+    EXPECT_EQ(Reader::policy_summary(Permissions{true,true,true,false}, {}).availability, Availability::forbidden);
+    EXPECT_EQ(bytes(f.path), before);
+    (void)a;
 }
 } // namespace
