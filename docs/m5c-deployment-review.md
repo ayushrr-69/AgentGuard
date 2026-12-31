@@ -1,7 +1,7 @@
 # M5C deployment verification proposal
 
-Status is static review pending for the SDK deployment correction. The
-historical hosted attempts below failed; M5C remains open.
+Status is independently approved for the reviewed configuration. The
+historical failed attempts remain below. See [M5 closure](verification.md#m5-closure).
 M3D's historical cross-UID evidence covers its own gateway fixture. M5B's
 [SDK evidence](m5b-security-refresh.md) used a same-UID fixture.
 Neither establishes integrated M5C isolation.
@@ -320,3 +320,24 @@ The ordinary CI workflow has been restored to its original behavior after
 the preflight. The preflight commits and run remain available as evidence.
 Hosted SDK installation, cross-UID verification and cleanup at the new
 location remain unverified pending separate authorization.
+
+## Approved hosted acceptance
+
+The [authorized run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52914038981)
+at `6fd0c7c9c42425cc0cf12745edd1a31d59987843` passed all three profiles.
+The following checklist records the reviewed synthetic fixture.
+
+| Check | Evidence |
+| --- | --- |
+| SDK provenance and access | Non-root hash-locked installation at `/var/lib/agentguard-m5c-sdk`, pip check and caller access checks passed |
+| Identity and process isolation | Distinct non-root identities, restricted groups, capabilities and no-new-privileges checked |
+| Protected resources | Direct access and modification probes denied for protected documents, configuration, database, lock and live journal |
+| Gateway decisions | Authorized operations, restricted policy denial, pending approval, budget exhaustion and replay checked |
+| Durable effects | Exact synthetic document contents, claims, reservations, dispatches and audit checked |
+| Lost response | First write completes, queued second write does not execute |
+| Cleanup | Runtime, synthetic accounts, stage and SDK absence verified |
+
+This evidence covers the disposable hosted configuration and its synthetic
+fixtures. UID separation does not provide network, syscall or general
+filesystem confinement. The runner, root and server-owned state remain
+trusted.

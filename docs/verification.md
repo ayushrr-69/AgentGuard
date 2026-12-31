@@ -423,3 +423,31 @@ Independent review approved [c8d903a](https://github.com/ayushrr-69/AgentGuard/c
 passed 244/244 in Debug, ASan/UBSan and TSan. The separate local SDK 2.3.0
 stdio run passed 12/12 scenarios. The SDK 2.0.0 evidence and advisories
 remain historical. M5C integrated cross-UID verification is pending.
+
+## M5 closure
+
+Independent review approved
+[6fd0c7c9c42425cc0cf12745edd1a31d59987843](https://github.com/ayushrr-69/AgentGuard/commit/6fd0c7c9c42425cc0cf12745edd1a31d59987843).
+[Ordinary CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/52851946689)
+and the [authorized hosted isolation run](https://github.com/ayushrr-69/AgentGuard/actions/runs/52914038981)
+passed 245/245 in Debug, ASan/UBSan and TSan. The isolation
+[Debug](https://github.com/ayushrr-69/AgentGuard/actions/runs/52914038981/job/163818081421),
+[ASan/UBSan](https://github.com/ayushrr-69/AgentGuard/actions/runs/52914038981/job/163818081275)
+and [TSan](https://github.com/ayushrr-69/AgentGuard/actions/runs/52914038981/job/163818081619)
+logs identify the exact commit and report cross-UID checks and cleanup
+complete. The SDK was prepared by the non-root runner at
+`/var/lib/agentguard-m5c-sdk` using the pinned wheel hashes and pip check.
+The synthetic checks exercised credential binding, policy denial, approvals,
+budget and replay, filesystem access, lost responses, ledger consistency and
+process restrictions. Runtime, account, stage and SDK absence checks passed.
+See the [deployment checklist](m5c-deployment-review.md) for the assertions.
+
+The [first](https://github.com/ayushrr-69/AgentGuard/actions/runs/52707663630),
+[second](https://github.com/ayushrr-69/AgentGuard/actions/runs/52720051314) and
+[third](https://github.com/ayushrr-69/AgentGuard/actions/runs/52824073181)
+failed runs remain historical. The [read-only preflight](https://github.com/ayushrr-69/AgentGuard/actions/runs/52849648236)
+established the hosted parent permissions. The intermittent durable
+concurrency failure documented above and the later TSan failure at
+`f118660` remain unexplained. Passing runs do not establish a root cause.
+Hosted UID separation covers the tested synthetic configuration. It is not
+a general-purpose sandbox or a guarantee for arbitrary deployments.

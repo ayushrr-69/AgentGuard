@@ -108,3 +108,11 @@ The [MCP adapter](m5-mcp.md) accepts untrusted stdio requests and forwards
 validated document operations through the existing protected gateway. Client
 metadata and JSON-RPC IDs carry no gateway authority. M5B will verify external
 clients and M5C will verify deployment isolation.
+
+## M5 deployment closure
+
+M5B verified an external SDK client and M5C verified the integrated
+synthetic deployment across Linux UIDs. The [M5 evidence](verification.md#m5-closure)
+records the exact reviewed commit and hosted jobs. The MCP adapter still
+uses the authenticated gateway. M6 management interfaces are planned
+separately in [the M6 plan](m6-plan.md).

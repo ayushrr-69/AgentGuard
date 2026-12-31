@@ -16,8 +16,10 @@ See the [durable gateway guide](docs/m3-durable-gateway.md).
 See [M3 closure evidence](docs/verification.md#m3-closure) and [M3 plan](docs/m3-plan.md).
 M4A and M4B are approved. [Model-independent orchestration](docs/m4-orchestration.md)
 and the [Ollama adapter](docs/m4b-ollama.md) use the protected gateway.
-[M4C demonstrations](docs/m4c-demonstration.md) await independent review.
-The recorded model run exercised 7/11 intended attempts. M5 remains unstarted.
+[M4C demonstrations](docs/m4c-demonstration.md) were independently reviewed.
+The recorded model run exercised 7/11 intended attempts. M5 is approved,
+including hosted [cross-UID verification](docs/verification.md#m5-closure).
+M6 is in planning.
 
 ## Architecture
 
@@ -46,8 +48,8 @@ An untrusted agent sends a structured request to the gateway. The gateway authen
 ## Planned stack
 
 C++20 and CMake support policy evaluation and the gateway. SQLite provides
-the M3A local transactional store. Python and FastAPI, React and TypeScript,
-Ollama and MCP remain planned integration components. PostgreSQL can be
+the local transactional store. Ollama and MCP adapters are implemented.
+React and TypeScript management interfaces are planned in M6. PostgreSQL can be
 evaluated for a future multi-host deployment. GoogleTest and GitHub Actions
 provide current verification.
 

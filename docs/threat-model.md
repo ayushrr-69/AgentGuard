@@ -94,3 +94,13 @@ Successful read content remains untrusted and may contain sensitive data.
 Literal configured credentials and socket paths are withheld from results,
 but this is not general data-loss prevention. The client cannot prevent an
 overbroad policy from allowing a harmful action.
+
+## M5 deployment boundary
+
+The [approved M5C evidence](verification.md#m5-closure) covers the tested
+synthetic cross-UID deployment, including protected file and credential
+access, process restrictions and cleanup. The runner, root, server and
+their trusted configuration remain trusted. UID separation does not confine
+network access, system calls or all filesystem access. A management plane
+will introduce a separate authority boundary as described in the
+[M6 plan](m6-plan.md).
