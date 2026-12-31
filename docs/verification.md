@@ -1,5 +1,36 @@
 # Verification strategy
 
+## M6A dashboard candidate
+
+The [dashboard guide](m6a-dashboard.md) covers the synthetic build, local
+HTTPS demonstration and browser authorization checkpoint. The integrated
+backend baseline is
+[21412b0](https://github.com/ayushrr-69/AgentGuard/commit/21412b0381f34f0c2b4dfce906bf0b04b4435e5f).
+[Ordinary CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/52958636832)
+passed 279/279 in Debug, ASan/UBSan and TSan for that commit.
+
+| Requirement | Verification |
+| --- | --- |
+| Session lifecycle and CSRF | `dashboard/tests/auth.test.mjs`, `ManagementHTTPS.*` |
+| Bounded API and typed responses | `dashboard/tests/api.test.mjs` |
+| Safe text and distinct states | `dashboard/tests/views.test.mjs` |
+| Embedded assets and path rejection | `ManagementDashboard.EmbeddedAssets` |
+| Build-time symlink and input rejection | `ManagementDashboard.AssetValidation` |
+| No execution linkage | `ManagementBoundary.NoExecutionSymbols` |
+| Keyboard and accessibility | Prepared Playwright tests, browser authorization pending |
+
+The browser tests have not been run. Local synthetic HTTPS verification does
+not establish production enrollment or cross-UID management deployment.
+
+The dashboard-enabled native WSL builds passed 281/281 CTest entries in
+Debug (225.98 s), ASan/UBSan (298.23 s) and TSan (362.58 s). All three
+configure, build and test commands exited 0. TSan used process-local
+`setarch "$(uname -m)" -R`. Enabling both sanitizer modes was rejected
+with CMake exit 1. TypeScript application and browser-test checks, 11
+deterministic frontend tests and the Vite production build exited 0.
+The synthetic HTTPS smoke test verified login, restoration, rotation,
+ledger reads and logout. No browser binary was installed or run.
+
 ## M3D acceptance traceability
 
 | Requirement | Evidence |

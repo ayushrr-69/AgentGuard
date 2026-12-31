@@ -56,6 +56,7 @@ agentguard_warnings(agentguard_policy)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
 find_package(SQLite3 3.37 REQUIRED)
 option(AGENTGUARD_MANAGEMENT "Build the Linux HTTPS management service" OFF)
+set(AGENTGUARD_DASHBOARD_DIR "" CACHE PATH "Trusted Vite production build to embed")
 if(NOT OPENSSL_VERSION VERSION_LESS "4.0")
     message(FATAL_ERROR "AgentGuard requires OpenSSL 3.x")
 endif()
@@ -117,6 +118,24 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(agentguard_management src/management/server.cpp)
         target_link_libraries(agentguard_management PRIVATE agentguard_management_security OpenSSL::SSL OpenSSL::Crypto)
         agentguard_warnings(agentguard_management)
+        if(AGENTGUARD_DASHBOARD_DIR)
+            find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+            if(NOT IS_ABSOLUTE "${AGENTGUARD_DASHBOARD_DIR}")
+                message(FATAL_ERROR "Dashboard build directory must be absolute")
+            endif()
+            file(GLOB dashboard_inputs CONFIGURE_DEPENDS "${AGENTGUARD_DASHBOARD_DIR}/assets/*")
+            set(dashboard_header "${CMAKE_CURRENT_BINARY_DIR}/generated/dashboard_assets.hpp")
+            add_custom_command(OUTPUT "${dashboard_header}"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+                COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/scripts/embed-dashboard.py
+                    "${AGENTGUARD_DASHBOARD_DIR}" "${dashboard_header}"
+                DEPENDS scripts/embed-dashboard.py "${AGENTGUARD_DASHBOARD_DIR}/index.html" ${dashboard_inputs}
+                VERBATIM)
+            add_custom_target(dashboard_assets DEPENDS "${dashboard_header}")
+            add_dependencies(agentguard_management dashboard_assets)
+            target_include_directories(agentguard_management PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+            target_compile_definitions(agentguard_management PRIVATE AGENTGUARD_DASHBOARD)
+        endif()
     endif()
     add_library(agentguard_durable STATIC src/durable/gateway.cpp)
     target_link_libraries(agentguard_durable PUBLIC agentguard_storage agentguard_gateway Threads::Threads)
@@ -235,6 +254,17 @@ if(BUILD_TESTING)
             target_compile_definitions(management_test_server PRIVATE AGENTGUARD_TEST_PORT)
             target_link_libraries(management_test_server PRIVATE agentguard_management_security OpenSSL::SSL OpenSSL::Crypto)
             agentguard_warnings(management_test_server)
+            if(AGENTGUARD_DASHBOARD_DIR)
+                add_dependencies(management_test_server dashboard_assets)
+                target_include_directories(management_test_server PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+                target_compile_definitions(management_test_server PRIVATE AGENTGUARD_DASHBOARD)
+                add_test(NAME ManagementDashboard.EmbeddedAssets
+                    COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_https_test.py
+                        $<TARGET_FILE:management_test_server> $<TARGET_FILE:management_fixture>
+                        ManagementHTTPS.test_embedded_assets)
+                add_test(NAME ManagementDashboard.AssetValidation
+                    COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/dashboard_assets_test.py)
+            endif()
             find_program(OPENSSL_EXECUTABLE openssl REQUIRED)
             add_test(NAME ManagementBoundary.NoExecutionSymbols
                 COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_boundary_test.py

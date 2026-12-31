@@ -1,8 +1,9 @@
 # M6A management security design
 
 The read foundation and the candidate [HTTPS management backend](m6a-backend.md)
-implement the read-only portion of this design. The browser application,
-policy publisher and approval decision endpoints remain unimplemented.
+implement the read-only portion of this design. The candidate
+[dashboard](m6a-dashboard.md) uses embedded static assets. The policy
+publisher and approval decision endpoints remain unimplemented.
 The backend document records the implemented contract and remaining limits.
 
 ## Read projections

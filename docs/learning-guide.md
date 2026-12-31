@@ -1,5 +1,12 @@
 # AgentGuard learning guide
 
+## M6A management dashboard
+
+The [synthetic dashboard guide](m6a-dashboard.md) shows how to build and run
+the read-only workspace. The browser renders typed observations and keeps CSRF
+values in memory. Navigation does not grant access. The service checks every
+permission and the dashboard cannot dispatch tools or decide approvals.
+
 ## M3D in practice
 
 On Linux, run `durable_demo` from the CMake build directory. It creates a

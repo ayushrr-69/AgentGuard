@@ -9,6 +9,10 @@ Direct executor access can bypass the gateway. Credential theft permits
 replay within the bound identity. See [gateway core](gateway-core.md),
 the [storage contract](filesystem-executor.md) and [local transport](local-transport.md).
 
+The synthetic [management dashboard boundary](m6a-dashboard-boundary.md)
+separates browser sessions from gateway credentials and execution. Same-UID
+local testing does not establish cross-UID management isolation.
+
 ## Assets and actors
 
 Assets include service credentials, restricted data, policy integrity, approval authority, execution budgets and audit records. Actors include an untrusted agent, an attacker controlling retrieved content or tool arguments, an authenticated human approver and a trusted operator.

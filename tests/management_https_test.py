@@ -3,6 +3,7 @@ import http.client
 import concurrent.futures
 import json
 import os
+import re
 import socket
 import sqlite3
 import ssl
@@ -261,6 +262,33 @@ class ManagementHTTPS(unittest.TestCase):
         self.assertEqual((body["error"], body["availability"]), ("source_unavailable", "incompatible_schema"))
         self.assertGreater(body["observed_ms"], 0)
         self.assertNotIn(str(self.db), json.dumps(body))
+
+    def test_embedded_assets(self):
+        def get(path):
+            conn = http.client.HTTPSConnection("127.0.0.1", self.port, context=self.context, timeout=10)
+            try:
+                conn.request("GET", path, headers={"Host": self.host})
+                r = conn.getresponse()
+                return r.status, r.headers, r.read()
+            finally:
+                conn.close()
+        status, headers, html = get("/")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["Content-Type"].startswith("text/html"))
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
+        assets = set(re.findall(rb'/assets/index-[A-Za-z0-9_-]+\.(?:js|css)', html))
+        self.assertEqual(len(assets), 2)
+        for asset in assets:
+            path = asset.decode()
+            status, headers, data = get(path)
+            self.assertEqual(status, 200)
+            self.assertTrue(data)
+            expected = "text/javascript" if path.endswith(".js") else "text/css"
+            self.assertTrue(headers["Content-Type"].startswith(expected))
+        for path in ("/assets/", "/assets/unknown.js", "/../index.html", "/assets/%2e%2e/index.html",
+                     "/assets/%252e%252e/index.html", "/index.html", "/assets/index.js"):
+            self.assertNotEqual(get(path)[0], 200, path)
 
     def raw_tls(self):
         raw = socket.create_connection(("127.0.0.1", self.port), timeout=4)

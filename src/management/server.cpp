@@ -6,6 +6,9 @@
 #include <httplib.h>
 #include <openssl/ssl.h>
 #include "security.hpp"
+#ifdef AGENTGUARD_DASHBOARD
+#include "dashboard_assets.hpp"
+#endif
 #include <algorithm>
 #include <charconv>
 #include <iostream>
@@ -132,6 +135,18 @@ struct Service {
     void handle(const Request& q, Response& r) {
         if (!boundary(q)) { error(r,400,"invalid_request"); return; }
         auto path = q.target.substr(0,q.target.find('?'));
+#ifdef AGENTGUARD_DASHBOARD
+        if (q.method == "GET" && q.target == path) {
+            for (const auto& asset : dashboard_assets::all) {
+                if (path == asset.path) {
+                    r.status = 200;
+                    r.set_content(reinterpret_cast<const char*>(asset.data),asset.size,std::string(asset.mime));
+                    return;
+                }
+            }
+        }
+#endif
+        if (!path.starts_with("/api/")) { error(r,404,"not_found"); return; }
         if (q.method == "POST") {
             if (q.target != path) { error(r,400,"invalid_request"); return; }
             if (path == "/api/v1/auth/init" && q.body.empty()) {
@@ -309,7 +324,7 @@ int main(int argc, char** argv) {
         server.set_keep_alive_max_count(1); server.set_payload_max_length(body_max);
         server.set_compress(false);
         server.set_default_headers({{"Cache-Control","no-store"},{"X-Content-Type-Options","nosniff"},
-            {"Referrer-Policy","no-referrer"},{"Content-Security-Policy","default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"},
+            {"Referrer-Policy","no-referrer"},{"Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"},
             {"Permissions-Policy","camera=(), microphone=(), geolocation=()"},{"Connection","close"}});
         using HR = httplib::Server::HandlerResponse;
         server.set_pre_routing_handler([&](const Request& q, Response& r) {

@@ -1,11 +1,12 @@
 # M6 implementation plan
 
-M6A has a read-only C++ projection foundation under review. The
+M6A has a read-only C++ projection foundation and synthetic HTTPS service
+and React dashboard under review. The
 [security design](m6a-management-security.md) and
 [dependency preflight](m6a-dependency-preflight.md) describe the proposed
-service and frontend. No management server, browser application or new
-dependency is installed. Each stage requires independent review before the
-next begins.
+service and frontend. See the [dashboard guide](m6a-dashboard.md) for the
+implemented boundary and browser verification checkpoint. Each stage requires
+independent review before the next begins.
 
 ## Existing boundaries
 
