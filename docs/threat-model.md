@@ -104,3 +104,17 @@ their trusted configuration remain trusted. UID separation does not confine
 network access, system calls or all filesystem access. A management plane
 will introduce a separate authority boundary as described in the
 [M6 plan](m6-plan.md).
+# M6A management boundary
+
+The HTTPS service authenticates operators independently of gateway callers.
+Browser-provided roles and identities never select permissions. The service
+has read-only ledger projections and no gateway dispatch transport. A hostile
+browser is constrained by Host, Origin, Fetch Metadata, CSRF and session checks.
+The service assumes trusted configuration, database ancestors and certificate
+keys. Same-UID processes may access those files. Loopback is not isolation.
+
+The pinned HTTP parser bounds fields and counts before routing. Aggregate
+header validation occurs after parsing. Per-I/O timeouts do not guarantee an
+absolute deadline against slow-drip clients. Four workers and sixteen queued
+connections bound concurrent work. See [the backend contract](m6a-backend.md)
+for residual deployment obligations.

@@ -116,3 +116,10 @@ synthetic deployment across Linux UIDs. The [M5 evidence](verification.md#m5-clo
 records the exact reviewed commit and hosted jobs. The MCP adapter still
 uses the authenticated gateway. M6 management interfaces are planned
 separately in [the M6 plan](m6-plan.md).
+# M6A management boundary
+
+The separate [HTTPS management service](m6a-backend.md) owns operator
+authentication and read permissions. It uses the typed read-only projection
+library and has no credential-bearing gateway transport. Runtime status and
+active policy remain unavailable without a trusted acknowledgement bridge.
+Browser integration and management mutations remain separate work.

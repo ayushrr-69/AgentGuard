@@ -2,7 +2,7 @@ name: AgentGuard CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, m6a-backend-review]
   pull_request:
   workflow_dispatch:
 
@@ -34,9 +34,17 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends libssl-dev libsqlite3-dev
       - name: Record dependency package versions
         run: dpkg-query -W libssl-dev libssl3 libsqlite3-dev libsqlite3-0
+      - name: Prepare pinned private management dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix=$(bash scripts/prepare-management-deps.sh)
+          echo "AGENTGUARD_DEPENDENCY_PREFIX=$prefix" >> "$GITHUB_ENV"
       - name: Configure
         run: >-
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          -DAGENTGUARD_MANAGEMENT=ON
+          -DAGENTGUARD_DEPENDENCY_PREFIX="$AGENTGUARD_DEPENDENCY_PREFIX"
           -DAGENTGUARD_ASAN_UBSAN=${{ matrix.asan }}
           -DAGENTGUARD_TSAN=${{ matrix.tsan }}
       - name: Build

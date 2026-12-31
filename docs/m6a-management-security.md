@@ -1,8 +1,9 @@
 # M6A management security design
 
-Status is design for the future HTTPS service. Only the typed C++ read library
-is implemented in this candidate. There is no listener, login, browser
-application, policy publisher or approval decision endpoint.
+The read foundation and the candidate [HTTPS management backend](m6a-backend.md)
+implement the read-only portion of this design. The browser application,
+policy publisher and approval decision endpoints remain unimplemented.
+The backend document records the implemented contract and remaining limits.
 
 ## Read projections
 
