@@ -27,12 +27,14 @@ enum class ErrorCode {
 
 class Error final : public std::runtime_error {
 public:
-    explicit Error(ErrorCode code, int sqlite_code = 0);
+    explicit Error(ErrorCode code, int sqlite_code = 0, std::int64_t lock_wait_us = 0);
     [[nodiscard]] ErrorCode code() const noexcept { return code_; }
     [[nodiscard]] int sqlite_code() const noexcept { return sqlite_code_; }
+    [[nodiscard]] std::int64_t lock_wait_us() const noexcept { return lock_wait_us_; }
 private:
     ErrorCode code_;
     int sqlite_code_;
+    std::int64_t lock_wait_us_;
 };
 
 // Numeric values are persisted and must never be reassigned.

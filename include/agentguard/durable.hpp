@@ -37,12 +37,23 @@ struct Result {
 };
 // Optional trusted host instrumentation. Implementations must be thread-safe.
 enum class Checkpoint { before_authorization_commit, after_intent_commit, after_execution, after_outcome_commit };
+enum class OperationPhase { authentication, admission, policy, validation, approval, reservation, execution, settlement };
+// Trusted host diagnostics only. Never included in gateway responses.
+struct StorageFailure {
+    OperationPhase phase;
+    storage::ErrorCode code;
+    int sqlite_primary;
+    std::int64_t local_lock_wait_us;
+    std::int64_t phase_elapsed_us;
+    std::int64_t transaction_us;
+};
 class Hooks {
 public:
     virtual ~Hooks() = default;
     virtual void reached(Checkpoint) const = 0;
     // Trusted diagnostic observation of the actual policy evaluation.
     virtual void evaluated(const policy::Result&) const {}
+    virtual void storage_failed(const StorageFailure&) const {}
 };
 class Gateway {
 public:

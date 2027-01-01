@@ -126,6 +126,13 @@ Browser integration and management mutations remain separate work.
 
 ## M6B1 publication boundary
 
+Managed snapshots carry the verified canonical content digest into the
+approval and replay binding. Legacy parsed snapshots retain their separate
+version-only binding domain. The activation authority binds acknowledgements
+to a fresh random incarnation as well as gateway, generation, version and
+digest. See the [publication contract](m6b1-policy-publication.md) for the
+transition and in-flight admission rules.
+
 The [publication component](m6b1-policy-publication.md) validates and stores
 immutable policy versions, the published head and audit evidence in one
 transaction. A separate synthetic activation gate binds acknowledgements to

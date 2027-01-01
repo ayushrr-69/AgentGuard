@@ -314,6 +314,10 @@ TEST(DurableConcurrency, ApprovedActionCanBeClaimedOnlyOnce) {
 thread_local std::size_t diagnostic_worker = 0;
 struct ConcurrentTrace final : durable::Hooks {
     mutable std::array<unsigned, 8> stages{};
+    mutable std::array<std::optional<durable::StorageFailure>, 8> failures{};
+    void storage_failed(const durable::StorageFailure& failure) const override {
+        failures[diagnostic_worker] = failure;
+    }
     void evaluated(const policy::Result&) const override {
         stages[diagnostic_worker] |= 1U;
     }
@@ -361,7 +365,13 @@ TEST(DurableConcurrency, DistinctPayloadsStayAssociatedAndIndependentStoreCanIns
         observed += std::to_string(i) + ":" + outcome_label(outcomes[i]) + ":" + std::to_string(trace->stages[i]);
         const auto expected = i % 2 ? O::execution_succeeded : O::approval_required;
         EXPECT_EQ(outcomes[i], expected) << "worker=" << i << " outcome=" << outcome_label(outcomes[i])
-            << " stage_mask=" << trace->stages[i];
+            << " stage_mask=" << trace->stages[i]
+            << (trace->failures[i] ? " storage_code=" + std::string(storage::to_string(trace->failures[i]->code)) +
+                " phase=" + std::to_string(static_cast<int>(trace->failures[i]->phase)) +
+                " sqlite=" + std::to_string(trace->failures[i]->sqlite_primary) +
+                " local_lock_us=" + std::to_string(trace->failures[i]->local_lock_wait_us) +
+                " phase_us=" + std::to_string(trace->failures[i]->phase_elapsed_us) +
+                " transaction_us=" + std::to_string(trace->failures[i]->transaction_us) : "");
     }
     ::testing::Test::RecordProperty("worker_outcomes_and_stage_masks", observed);
     EXPECT_EQ(success, 4); // doc2 requires approval

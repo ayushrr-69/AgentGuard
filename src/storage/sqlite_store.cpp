@@ -4,6 +4,7 @@
 #include "agentguard/publication.hpp"
 #include "durable_internal.hpp"
 #include "schema.hpp"
+#include "timing.hpp"
 #include "validation.hpp"
 
 #include <sqlite3.h>
@@ -143,8 +144,8 @@ std::string_view to_string(ErrorCode c) noexcept {
     }
     return "UNKNOWN";
 }
-Error::Error(ErrorCode code, int sqlite_code)
-    : std::runtime_error(std::string(to_string(code))), code_(code), sqlite_code_(sqlite_code) {}
+Error::Error(ErrorCode code, int sqlite_code, std::int64_t lock_wait_us)
+    : std::runtime_error(std::string(to_string(code))), code_(code), sqlite_code_(sqlite_code), lock_wait_us_(lock_wait_us) {}
 std::string_view to_string(AuditKind k) noexcept {
     switch (k) {
     case AuditKind::decision: return "DECISION";
@@ -207,7 +208,9 @@ struct Store::Impl {
         std::unique_lock<std::mutex> guard(mutex, std::defer_lock);
         const auto deadline = std::chrono::steady_clock::now() + lock_timeout;
         while (!guard.try_lock()) {
-            if (std::chrono::steady_clock::now() >= deadline) throw Error(ErrorCode::busy);
+            if (std::chrono::steady_clock::now() >= deadline)
+                throw Error(ErrorCode::busy, 0, std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - (deadline - lock_timeout)).count());
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         if (!healthy) throw Error(ErrorCode::storage_failure);
@@ -460,13 +463,23 @@ std::string Store::path() const { return impl_->path; }
 struct Store::Transaction::Scope {
     std::shared_ptr<Impl> impl;
     std::unique_lock<std::mutex> lock;
+    const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    bool timed = false;
     bool active = false;
     bool failed = false;
     explicit Scope(std::shared_ptr<Impl> p) : impl(std::move(p)), lock(impl->lock()) {
-        impl->exec("BEGIN IMMEDIATE");
+        try { impl->exec("BEGIN IMMEDIATE"); }
+        catch (...) { finish_timing(); throw; }
         active = true;
     }
-    ~Scope() { if (active) impl->rollback(); }
+    void finish_timing() noexcept {
+        if (!timed) {
+            detail::last_transaction_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started).count();
+            timed = true;
+        }
+    }
+    ~Scope() { if (active) impl->rollback(); finish_timing(); }
     void require_active() const {
         if (!active || failed) throw Error(ErrorCode::transaction_failed);
     }
@@ -519,6 +532,7 @@ void Store::Transaction::commit() {
         scope_->impl->rollback();
         scope_->active = false;
         scope_->lock.unlock();
+        scope_->finish_timing();
         throw Error(ErrorCode::transaction_failed);
     }
     try { scope_->impl->exec("COMMIT"); }
@@ -526,9 +540,11 @@ void Store::Transaction::commit() {
         scope_->impl->rollback();
         scope_->active = false;
         scope_->lock.unlock();
+        scope_->finish_timing();
         throw Error(ErrorCode::commit_uncertain, e.sqlite_code());
     }
     scope_->active = false;
+    scope_->finish_timing();
     scope_->lock.unlock();
 }
 std::optional<std::string> Store::get_state(std::string_view key) {
@@ -588,7 +604,7 @@ void field(std::string& out, std::string_view value) {
 }
 // Version 1 has a single canonical resource and a fixed argument schema for
 // each supported tool. All values are bounded before encoding.
-std::string digest(const Action& a) {
+std::string digest(const Action& a, const policy::PolicySnapshot& snapshot) {
     const auto* tool = policy::find_tool(a.tool_id);
     if (!tool || a.action_id != tool->action_id || !principal_part(a.principal.issuer) ||
         !principal_part(a.principal.subject) || !policy_version(a.policy_version) ||
@@ -619,11 +635,12 @@ std::string digest(const Action& a) {
         catch (const nlohmann::json::exception&) { invalid(); }
     }
     std::string encoded;
-    field(encoded, "agentguard-action-v1");
+    field(encoded, snapshot.managed_digest().empty() ? "agentguard-action-v1" : "agentguard-action-v2");
     field(encoded, a.principal.issuer); field(encoded, a.principal.subject);
     field(encoded, a.tool_id); field(encoded, a.action_id);
     field(encoded, resource.type); field(encoded, resource.id);
     field(encoded, a.policy_version);
+    if (!snapshot.managed_digest().empty()) field(encoded, snapshot.managed_digest());
     for (const auto& [key, value] : args) { field(encoded, key); field(encoded, value); }
     std::array<unsigned char, 32> hash{};
     unsigned int size = 0;
@@ -768,7 +785,7 @@ std::string Service::request(const Action& action, std::string_view request_id,
 std::string Service::request_impl(const Action& action, std::string_view request_id,
     const policy::PolicySnapshot& snapshot, std::int64_t ttl_ms, bool audited) {
     if (!identifier(request_id, max_request_id) || ttl_ms <= 0 || ttl_ms > max_ttl_ms) invalid();
-    const auto hash = digest(action);
+    const auto hash = digest(action, snapshot);
     require_policy(action, snapshot);
     auto tx = store_.begin();
     auto& db = *tx.scope_->impl;
@@ -809,7 +826,7 @@ std::string Service::request_or_get_impl(const Action& action, std::string_view 
     const policy::PolicySnapshot& snapshot, std::int64_t ttl_ms, bool audited) {
     try { return request_impl(action, request_id, snapshot, ttl_ms, audited); }
     catch (const Error& e) { if (e.code() != Code::replay) throw; }
-    const auto hash = digest(action);
+    const auto hash = digest(action, snapshot);
     require_policy(action, snapshot);
     auto tx = store_.begin();
     auto& db = *tx.scope_->impl;
@@ -852,7 +869,7 @@ void Service::decide(std::string_view approval_id, bool approve, std::string_vie
 void Service::consume(std::string_view approval_id, std::string_view request_id,
                       const Action& action, const policy::PolicySnapshot& snapshot) {
     if (!identifier(request_id, max_request_id)) invalid();
-    const auto hash = digest(action);
+    const auto hash = digest(action, snapshot);
     auto tx = store_.begin();
     auto& db = *tx.scope_->impl;
     const auto record = read_record(db, approval_id);
@@ -1132,9 +1149,9 @@ template<class Db> Intent read_intent(Db& db, std::string_view id) {
 void validate_configuration(Configuration config) { normalize(config); }
 
 namespace {
-std::string document_action_hash(const approval::Action& action) {
+std::string document_action_hash(const approval::Action& action, const policy::PolicySnapshot& snapshot) {
     if (action.tool_id != "document.read" && action.tool_id != "document.write") reject(Code::data_rejected);
-    try { return approval::digest(action); }
+    try { return approval::digest(action, snapshot); }
     catch (const approval::Error& e) {
         if (e.code() == approval::ErrorCode::invalid_input) reject(Code::data_rejected);
         throw;
@@ -1197,7 +1214,7 @@ Service::Service(storage::Store& store, const approval::Clock& clock, const Sett
     tx.commit();
 }
 void Service::validate_admission(const approval::Action& action, const policy::PolicySnapshot& snapshot) {
-    (void)document_action_hash(action);
+    (void)document_action_hash(action, snapshot);
     validate_boundary(config_, action, snapshot);
     auto tx = store_.begin();
     auto& db = *tx.scope_->impl;
@@ -1214,7 +1231,7 @@ Reservation Service::reserve_impl(const approval::Action& action, std::string_vi
     const policy::PolicySnapshot& snapshot, std::string_view approval_id, bool dispatch,
     const std::function<void()>& before_commit) {
     if (!approval::identifier(request_id, approval::max_request_id)) reject(Code::data_rejected);
-    const auto hash = document_action_hash(action);
+    const auto hash = document_action_hash(action, snapshot);
     auto tx = store_.begin();
     auto& db = *tx.scope_->impl;
     if (action.policy_version != snapshot.version()) reject(Code::binding_mismatch);
@@ -1389,13 +1406,13 @@ std::string Journal::request_approval(approval::Service& service, const approval
 }
 void Journal::denied(const approval::Action& action, std::string_view request,
                      const policy::PolicySnapshot& snapshot) {
-    (void)budget::document_action_hash(action);
+    (void)budget::document_action_hash(action, snapshot);
     if (action.policy_version != snapshot.version() || !approval::identifier(request, approval::max_request_id) ||
         policy::evaluate(snapshot, {action.principal, action.tool_id, action.resources}).decision != policy::Decision::deny)
         throw std::invalid_argument("invalid denial");
     std::string data;
     approval::field(data, "agentguard-denial-v1");
-    approval::field(data, approval::digest(action));
+    approval::field(data, approval::digest(action, snapshot));
     approval::field(data, request);
     const auto hash = budget::hash_bytes(data);
     constexpr char hex[] = "0123456789abcdef";

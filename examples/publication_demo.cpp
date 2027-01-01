@@ -20,10 +20,10 @@ struct Publisher final : publication::PublisherAuthority {
     }
 };
 struct Gateway final : publication::ActivationAuthority {
-    bool authorize(std::string_view proof, const policy::Principal& gateway, std::uint64_t generation,
+    bool authorize(std::string_view proof, const policy::Principal& gateway, std::uint64_t generation, std::string_view incarnation,
                    std::string_view version, std::string_view digest) const override {
         return proof == "synthetic-ack" && gateway == policy::Principal{"synthetic", "gateway"} &&
-               generation > 0 && !version.empty() && digest.size() == 64;
+               generation > 0 && incarnation.size() == 64 && !version.empty() && digest.size() == 64;
     }
 };
 struct Directory {

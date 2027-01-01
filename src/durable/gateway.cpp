@@ -1,8 +1,10 @@
 #include "agentguard/durable.hpp"
 #include "../gateway/internal.hpp"
 #include "../storage/durable_internal.hpp"
+#include "../storage/timing.hpp"
 
 #include <cerrno>
+#include <chrono>
 #include <atomic>
 #include <fcntl.h>
 #include <filesystem>
@@ -167,9 +169,17 @@ std::optional<policy::Principal> Gateway::authenticate(std::string_view credenti
 }
 Result Gateway::handle(std::string_view credential, std::string_view json) const {
     bool dispatched = false;
+    auto phase = OperationPhase::authentication;
+    auto since = std::chrono::steady_clock::now();
+    storage::detail::reset_transaction_timing();
+    const auto enter = [&](OperationPhase next) {
+        phase = next; since = std::chrono::steady_clock::now();
+        storage::detail::reset_transaction_timing();
+    };
     try {
         auto principal = impl_->auth->authenticate(credential);
         if (!principal) return {O::authentication_rejected, {}, {}};
+        enter(OperationPhase::admission);
         // This check is the admission point. A request admitted before a
         // later stage retains this gateway's immutable snapshot.
         if (impl_->admission && !impl_->admission->permits(impl_->snapshot))
@@ -186,6 +196,7 @@ Result Gateway::handle(std::string_view credential, std::string_view json) const
         approval::Action action{*principal, read ? "document.read" : "document.write", read ? "read" : "write",
             {{"document_id", doc}}, {{"document_id", doc}}, std::string(impl_->snapshot.version())};
         if (write) action.arguments.emplace_back("content", write->content());
+        enter(OperationPhase::policy);
         const auto evaluation = policy::evaluate(impl_->snapshot, {*principal, action.tool_id, action.resources});
         if (impl_->hooks) impl_->hooks->evaluated(evaluation);
         const auto decision = evaluation.decision;
@@ -193,15 +204,19 @@ Result Gateway::handle(std::string_view credential, std::string_view json) const
             impl_->journal.denied(action, envelope.request_id, impl_->snapshot);
             return {O::policy_denied, {}, {}};
         }
+        enter(OperationPhase::validation);
         impl_->journal.validate(action, impl_->snapshot);
         if (decision == policy::Decision::require_approval && envelope.approval_id.empty()) {
+            enter(OperationPhase::approval);
             const auto id = impl_->journal.request_approval(impl_->approvals, action, envelope.request_id, impl_->snapshot);
             return {O::approval_required, {}, id};
         }
+        enter(OperationPhase::reservation);
         auto ticket = impl_->journal.prepare(action, envelope.request_id, impl_->snapshot, envelope.approval_id,
             [&] { impl_->checkpoint(Checkpoint::before_authorization_commit); });
         impl_->checkpoint(Checkpoint::after_intent_commit);
         gateway::ExecutionResult result{gateway::ExecutionStatus::uncertain, {}};
+        enter(OperationPhase::execution);
         dispatched = true;
         try { result = read ? impl_->executor->read(*read) : impl_->executor->write(*write); }
         catch (...) { result = {gateway::ExecutionStatus::uncertain, {}}; }
@@ -210,11 +225,19 @@ Result Gateway::handle(std::string_view credential, std::string_view json) const
                        result.status == gateway::ExecutionStatus::failed_no_effect ? budget::Outcome::no_effect :
                        budget::Outcome::uncertain;
         if (read && result.content.size() > gateway::max_content_bytes) outcome = budget::Outcome::uncertain;
+        enter(OperationPhase::settlement);
         impl_->journal.complete(ticket, outcome);
         impl_->checkpoint(Checkpoint::after_outcome_commit);
         if (outcome == budget::Outcome::success)
             return {O::execution_succeeded, read ? std::move(result.content) : std::string{}, {}};
         return {outcome == budget::Outcome::no_effect ? O::execution_failed_no_effect : O::execution_uncertain, {}, {}};
+    } catch (const storage::Error& e) {
+        try {
+            if (impl_->hooks) impl_->hooks->storage_failed({phase, e.code(), e.sqlite_code(), e.lock_wait_us(),
+                std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - since).count(),
+                storage::detail::last_transaction_us});
+        } catch (...) {}
+        return {dispatched ? O::execution_uncertain : O::internal_failure, {}, {}};
     } catch (const budget::Error& e) {
         if (dispatched) return {O::execution_uncertain, {}, {}};
         switch (e.code()) {

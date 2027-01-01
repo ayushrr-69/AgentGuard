@@ -2,12 +2,22 @@
 #include "../storage/validation.hpp"
 
 #include <limits>
+#include <array>
+#include <openssl/rand.h>
 #include <mutex>
 #include <algorithm>
 #include <utility>
 
 namespace agentguard::publication {
 struct Activation::Impl {
+    const std::string incarnation = [] {
+        std::array<unsigned char, 32> bytes{};
+        if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) throw Error(ErrorCode::crypto_failure);
+        constexpr char hex[] = "0123456789abcdef";
+        std::string out;
+        for (auto b : bytes) { out += hex[b >> 4]; out += hex[b & 15]; }
+        return out;
+    }();
     const policy::Principal gateway;
     const ActivationAuthority& authority;
     mutable std::mutex mutex;
@@ -52,7 +62,7 @@ void Activation::acknowledge(std::uint64_t generation, std::string_view proof) {
         version = impl_->candidate->snapshot().version();
         digest = impl_->candidate->digest();
     }
-    const bool authorized = impl_->authority.authorize(proof, impl_->gateway, generation, version, digest);
+    const bool authorized = impl_->authority.authorize(proof, impl_->gateway, generation, impl_->incarnation, version, digest);
     std::lock_guard lock(impl_->mutex);
     if (!authorized || impl_->state != ActivationState::pending || generation != impl_->generation)
         throw Error(ErrorCode::invalid_acknowledgement);

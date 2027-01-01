@@ -73,7 +73,7 @@ class ActivationAuthority {
 public:
     virtual ~ActivationAuthority() = default;
     [[nodiscard]] virtual bool authorize(std::string_view proof, const policy::Principal& gateway,
-        std::uint64_t generation, std::string_view version, std::string_view digest) const = 0;
+        std::uint64_t generation, std::string_view incarnation, std::string_view version, std::string_view digest) const = 0;
 };
 enum class ActivationState { unavailable, suspended, pending, acknowledged, uncertain };
 

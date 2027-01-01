@@ -89,3 +89,51 @@ never in audit events. The digest is SHA-256 of the canonical bytes.
 Run `publication_demo` from the Linux build directory for a synthetic
 demonstration. No gateway or executor is contacted. The demo's proof strings
 are test doubles and are unsuitable for authentication.
+
+## Review corrections — policy identity and activation
+
+Parsed startup snapshots retain the legacy action-v1 hash and its version-name
+boundary. They cannot distinguish separately parsed legacy policies sharing a
+name. Operators must keep legacy names immutable and isolate their trusted
+hosts. Publication produces a snapshot marked with the verified canonical
+SHA-256 digest. Managed actions use a distinct action-v2 domain including that
+digest. Only the publication service can attach this identity. Loading the
+published head revalidates the stored bytes and restores the same identity.
+Legacy approvals, replay claims, reservations and audit records remain intact.
+An approval made under v1 cannot match a managed action even if the name is
+identical. It must be reviewed anew with a new request ID. No historical hash
+is converted or interpreted as a content digest.
+
+Each activation instance generates a fresh 256-bit random incarnation.
+The trusted acknowledgement authority must authenticate the gateway and bind
+its proof to gateway identity, incarnation, generation, version and digest.
+The incarnation is passed to the authority as an input. A proof from a previous
+instance is invalid even when generation numbers repeat. Synthetic authorities
+are test doubles. Suspension, staging and uncertainty close admission.
+An already admitted request keeps its immutable snapshot; a new request must
+pass the fence. An authority callback is checked again against the current
+generation and state after it returns. Production reload and writable routes
+remain disabled.
+
+## Reliability diagnostics
+
+The trusted host hook records the operation phase, typed storage error,
+SQLite primary code, measured local mutex wait on timeout, elapsed phase
+time and the most recently completed transaction duration in that phase.
+Transaction timing begins after local mutex acquisition and includes SQLite
+BEGIN, work, and commit or rollback. A busy error with a nonzero SQLite code originates in
+SQLite; a local lock timeout has a nonzero local wait. Diagnostic hooks are
+never returned to callers. The existing 250 ms bounds are unchanged.
+The historical hosted failure is preserved in
+[run 53145721039](https://github.com/ayushrr-69/AgentGuard/actions/runs/53145721039/job/164573341295).
+Its stage mask alone cannot establish a cause. See verification.md for the
+bounded experiments and any remaining uncertainty.
+
+| Correction | Evidence |
+| --- | --- |
+| Legacy/managed isolation, fresh approval and replay | `Publication.LegacyApprovalCannotCrossIntoSameNamedManagedPolicy` |
+| Fresh incarnation and field binding | `Publication.AcknowledgementBindsFreshIncarnationAndAllFields` |
+| Concurrent suspension and acknowledgement | `Publication.SuspensionDuringAcknowledgementCannotReopenAdmission` |
+| Immutable in-flight binding | `Publication.AdmittedRequestKeepsSnapshotDuringSuspension` |
+| Registry capacity and corruption | `Publication.RegistryCapacityAndCorruptionFailClosed`, `Publication.MissingHeadCannotBeInferredFromVersions` |
+| Bounded local contention | `Publication.HeldStoreLockReportsBoundedFailureWithoutDispatch` |

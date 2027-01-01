@@ -534,3 +534,39 @@ restarted after correction. Earlier verification runs were interrupted
 when the immutable insert guard, migration validation and admission fence
 were strengthened. The final full runs above include those changes.
 The historical intermittent durable-concurrency failure remains unresolved.
+
+## M6B1 correction investigation
+
+The original [ASan/UBSan failure](https://github.com/ayushrr-69/AgentGuard/actions/runs/53145721039/job/164573341295)
+at `1063957ba8d0003ac6d07bc1c7ea4c619bdd4b10` reported workers 1 and 7
+as `internal_failure` with stage mask 1. Two of four expected dispatches
+completed. The stage mask did not identify a storage error. Earlier
+M5A failures remain recorded above. Local lock starvation, SQLite contention,
+and host scheduling remain hypotheses.
+
+The focused test ran 50 normal and 20 controlled-contention repetitions in
+each of Debug, ASan/UBSan and TSan. All six commands exited 0. The contention
+experiment used two CPU-consuming processes, terminated after each run.
+Elapsed seconds were Debug 6/2, ASan/UBSan 7/3, and TSan 10/5
+for normal/contended respectively. These are bounded observations.
+The deterministic held-store test exercises the 250 ms local mutex timeout
+and verifies no dispatch. Existing independent-reader commit-busy tests
+exercise SQLite contention and uncertain commit handling. Neither establishes
+the cause of the original hosted failure.
+
+Trusted diagnostics now distinguish the gateway phase, storage error,
+SQLite primary code, local mutex wait, transaction duration and phase elapsed
+time. No payload, credential, SQL or path is included. No timeout, retry or
+authorization behavior was relaxed.
+
+The final native WSL builds and full CTest suites exited 0. Debug passed
+300/300 in 225.68s, ASan/UBSan passed 300/300 in 322.61s, and TSan passed
+300/300 in 452.90s. TSan used process-local `setarch -R`; sanitizer
+halt-on-error settings were enabled. An incompatible-sanitizer configuration
+was rejected with exit 1 and the expected message. The synthetic publication
+demo exited 0. Both TypeScript checks, 17/17 frontend tests and the production
+Vite build passed using the existing private runtime and dependency tree.
+The first frontend command used an incorrect runtime path and exited 1
+before running checks. An earlier verification run was interrupted to include
+the final concurrent-staging assertion. Its completed Debug suite passed.
+No failed test was retried as a substitute for a result.

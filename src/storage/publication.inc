@@ -96,7 +96,7 @@ std::optional<Published> Service::load(storage::Store::Transaction& tx) {
         catch (const Error&) { corrupt(); }
     }();
     if (p.canonical != canonical || p.snapshot.version() != version) corrupt();
-    return Published(p.snapshot, hex(hash));
+    return Published(p.snapshot.with_managed_digest(hex(hash)), hex(hash));
 }
 std::optional<Published> Service::current() {
     auto tx = store_.begin();
@@ -146,7 +146,7 @@ Published Service::publish(std::string_view json, std::string_view expected, std
     }
     tx.append_audit({hash.substr(0, 32), storage::AuditKind::policy_publication,
                      storage::AuditOutcome::published, now});
-    Published result(p.snapshot, hash);
+    Published result(p.snapshot.with_managed_digest(hash), hash);
     tx.commit();
     return result;
 }

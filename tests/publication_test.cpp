@@ -11,6 +11,8 @@
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#include <condition_variable>
+#include <mutex>
 
 namespace {
 using namespace agentguard;
@@ -36,10 +38,10 @@ struct Publisher final : publication::PublisherAuthority {
     }
 };
 struct GatewayAuthority final : publication::ActivationAuthority {
-    bool authorize(std::string_view proof, const policy::Principal& gateway, std::uint64_t generation,
+    bool authorize(std::string_view proof, const policy::Principal& gateway, std::uint64_t generation, std::string_view incarnation,
                    std::string_view version, std::string_view digest) const override {
         return proof == "synthetic-ack" && gateway == policy::Principal{"host", "gateway"} &&
-               generation > 0 && !version.empty() && digest.size() == 64;
+               generation > 0 && incarnation.size() == 64 && !version.empty() && digest.size() == 64;
     }
 };
 std::string policy_json(std::string version, std::string effect = "allow") {
@@ -270,5 +272,179 @@ TEST(Publication, GatewayAdmissionFencesPendingAndStaleSnapshots) {
     EXPECT_EQ(snapshot->version(), "v1");
     auto independently_parsed = policy::PolicySnapshot::parse(second);
     EXPECT_FALSE(gate->permits(std::get<policy::PolicySnapshot>(independently_parsed)));
+}
+TEST(Publication, LegacyApprovalCannotCrossIntoSameNamedManagedPolicy) {
+    synthetic::Directory dir;
+    synthetic::Host host(dir.path);
+    auto legacy = host.call(synthetic::request("document.write", "doc2", "legacy", "changed"));
+    ASSERT_EQ(legacy.outcome, gateway::Outcome::approval_required);
+    host.approvals.decide(legacy.approval_reference, true, "approve-" + legacy.approval_reference);
+    host.stop();
+    Publisher publisher;
+    publication::Service service(host.store, host.clock, publisher);
+    const std::string json = R"({"schema_version":1,"policy_version":"demo-v1","rules":[{"rule_id":"review","effect":"require_approval","principal":{"issuer":"demo","subject":"agent"},"tool_id":"document.write","action_id":"write","resource":{"type":"document_id","id":"doc2"}}]})";
+    auto published = service.publish(json, "", "synthetic-publisher");
+    auto reopened = service.current();
+    ASSERT_TRUE(reopened);
+    EXPECT_EQ(reopened->snapshot().managed_digest(), published.digest());
+    durable::Gateway managed(host.store, host.budgets, host.approvals, host.auth, reopened->snapshot(), host.executor);
+    const auto old_request = synthetic::request("document.write", "doc2", "legacy", "changed", legacy.approval_reference);
+    EXPECT_NE(managed.handle(host.credential, old_request).outcome, gateway::Outcome::execution_succeeded);
+    EXPECT_EQ(host.executor->calls, 0U);
+    EXPECT_EQ(synthetic::content(dir.path, "doc2"), "original doc2");
+    auto fresh = managed.handle(host.credential, synthetic::request("document.write", "doc2", "fresh", "changed"));
+    ASSERT_EQ(fresh.outcome, gateway::Outcome::approval_required);
+    host.approvals.decide(fresh.approval_reference, true, "approve-" + fresh.approval_reference);
+    const auto request = synthetic::request("document.write", "doc2", "fresh", "changed", fresh.approval_reference);
+    EXPECT_EQ(managed.handle(host.credential, request).outcome, gateway::Outcome::execution_succeeded);
+    EXPECT_NE(managed.handle(host.credential, request).outcome, gateway::Outcome::execution_succeeded);
+    EXPECT_EQ(host.executor->calls, 1U);
+}
+TEST(Publication, AcknowledgementBindsFreshIncarnationAndAllFields) {
+    struct Bound final : publication::ActivationAuthority {
+        mutable std::string incarnation, version, digest;
+        mutable std::uint64_t generation = 0;
+        bool authorize(std::string_view proof, const policy::Principal& gateway, std::uint64_t g,
+                       std::string_view i, std::string_view v, std::string_view d) const override {
+            if (gateway != policy::Principal{"host", "gateway"}) return false;
+            if (proof == "register" && incarnation.empty()) {
+                incarnation = i; version = v; digest = d; generation = g; return true;
+            }
+            return proof == "bound" && i == incarnation && v == version && d == digest && g == generation;
+        }
+    } authority;
+    Fixture f; storage::Store store(f.path); Clock clock; Publisher publisher;
+    publication::Service service(store, clock, publisher);
+    auto published = service.publish(policy_json("v1"), "", "synthetic-publisher");
+    publication::Activation first({"host", "gateway"}, authority);
+    auto g = first.stage(published);
+    first.acknowledge(g, "register");
+    EXPECT_TRUE(authority.authorize("bound", {"host", "gateway"}, g, authority.incarnation, authority.version, authority.digest));
+    EXPECT_FALSE(authority.authorize("bound", {"host", "other"}, g, authority.incarnation, authority.version, authority.digest));
+    EXPECT_FALSE(authority.authorize("bound", {"host", "gateway"}, g + 1, authority.incarnation, authority.version, authority.digest));
+    EXPECT_FALSE(authority.authorize("bound", {"host", "gateway"}, g, authority.incarnation, authority.version, "wrong"));
+    EXPECT_FALSE(authority.authorize("bound", {"host", "gateway"}, g, "wrong", authority.version, authority.digest));
+    publication::Activation restarted({"host", "gateway"}, authority);
+    auto again = restarted.stage(published);
+    EXPECT_EQ(again, g);
+    error(P::invalid_acknowledgement, [&] { restarted.acknowledge(again, "bound"); });
+    EXPECT_FALSE(restarted.acquire());
+    first.suspend();
+    error(P::invalid_acknowledgement, [&] { first.acknowledge(g, "bound"); });
+    auto next = first.stage(published);
+    first.uncertain(next);
+    error(P::invalid_acknowledgement, [&] { first.acknowledge(next, "bound"); });
+    EXPECT_FALSE(first.acquire());
+}
+TEST(Publication, SuspensionDuringAcknowledgementCannotReopenAdmission) {
+    struct Blocking final : publication::ActivationAuthority {
+        mutable std::mutex mutex;
+        mutable std::condition_variable cv;
+        mutable bool entered = false, release = false;
+        bool authorize(std::string_view, const policy::Principal&, std::uint64_t, std::string_view,
+                       std::string_view, std::string_view) const override {
+            std::unique_lock lock(mutex); entered = true; cv.notify_all();
+            cv.wait(lock, [&] { return release; }); return true;
+        }
+    } authority;
+    Fixture f; storage::Store store(f.path); Clock clock; Publisher publisher;
+    publication::Service service(store, clock, publisher);
+    auto p = service.publish(policy_json("v1"), "", "synthetic-publisher");
+    publication::Activation gate({"host", "gateway"}, authority);
+    auto generation = gate.stage(p);
+    std::atomic<bool> rejected{false};
+    std::thread worker([&] { try { gate.acknowledge(generation, "proof"); }
+        catch (const publication::Error&) { rejected = true; } });
+    { std::unique_lock lock(authority.mutex); authority.cv.wait(lock, [&] { return authority.entered; }); }
+    gate.suspend();
+    const auto newer_generation = gate.stage(p);
+    EXPECT_GT(newer_generation, generation);
+    { std::lock_guard lock(authority.mutex); authority.release = true; }
+    authority.cv.notify_all(); worker.join();
+    EXPECT_TRUE(rejected); EXPECT_FALSE(gate.acquire());
+    EXPECT_EQ(gate.state(), publication::ActivationState::pending);
+}
+TEST(Publication, RegistryCapacityAndCorruptionFailClosed) {
+    Fixture f; Clock clock; Publisher publisher;
+    {
+        storage::Store store(f.path); publication::Service service(store, clock, publisher);
+        std::string previous;
+        for (std::size_t i = 0; i < publication::max_versions; ++i) {
+            auto version = "v" + std::to_string(i);
+            (void)service.publish(policy_json(version), previous, "synthetic-publisher");
+            previous = version;
+        }
+        error(P::capacity, [&] { (void)service.publish(policy_json("overflow"), previous, "synthetic-publisher"); });
+        EXPECT_EQ(service.current()->snapshot().version(), previous);
+        Raw raw(f.path);
+        raw.exec("DROP TRIGGER policy_versions_no_update; UPDATE policy_versions SET canonical=x'00' WHERE version='v127'");
+        EXPECT_THROW((void)service.current(), storage::Error);
+        raw.exec("UPDATE policy_versions SET canonical=x'00',digest=zeroblob(32) WHERE version='v127'");
+        EXPECT_THROW((void)service.current(), storage::Error);
+    }
+    // Reopening the Store also rejects the missing integrity trigger.
+    EXPECT_THROW((storage::Store(f.path)), storage::Error);
+}
+TEST(Publication, MissingHeadCannotBeInferredFromVersions) {
+    Fixture f; Clock clock; Publisher publisher;
+    storage::Store store(f.path); publication::Service service(store, clock, publisher);
+    (void)service.publish(policy_json("v1"), "", "synthetic-publisher");
+    Raw raw(f.path); raw.exec("DELETE FROM policy_head");
+    EXPECT_THROW((void)service.current(), storage::Error);
+}
+TEST(Publication, AdmittedRequestKeepsSnapshotDuringSuspension) {
+    struct Blocking final : durable::Hooks {
+        mutable std::mutex mutex;
+        mutable std::condition_variable cv;
+        mutable bool entered = false, release = false;
+        void reached(durable::Checkpoint) const override {}
+        void evaluated(const policy::Result&) const override {
+            std::unique_lock lock(mutex); entered = true; cv.notify_all();
+            cv.wait(lock, [&] { return release; });
+        }
+    };
+    synthetic::Directory dir; synthetic::Host host(dir.path); host.stop();
+    Publisher publisher; GatewayAuthority authority;
+    publication::Service service(host.store, host.clock, publisher);
+    auto p = service.publish(R"({"schema_version":1,"policy_version":"v1","rules":[{"rule_id":"r","effect":"allow","principal":{"issuer":"demo","subject":"agent"},"tool_id":"document.read","action_id":"read","resource":{"type":"document_id","id":"doc1"}}]})",
+                             "", "synthetic-publisher");
+    auto gate = std::make_shared<publication::Activation>(policy::Principal{"host", "gateway"}, authority);
+    auto generation = gate->stage(p); gate->acknowledge(generation, "synthetic-ack");
+    auto hook = std::make_shared<Blocking>();
+    durable::Gateway gateway(host.store, host.budgets, host.approvals, host.auth, *gate->acquire(), host.executor, hook, {}, gate);
+    gateway::Outcome outcome = gateway::Outcome::internal_failure;
+    std::thread worker([&] { outcome = gateway.handle(host.credential, synthetic::request("document.read", "doc1", "before")).outcome; });
+    { std::unique_lock lock(hook->mutex); hook->cv.wait(lock, [&] { return hook->entered; }); }
+    gate->suspend();
+    EXPECT_EQ(gateway.handle(host.credential, synthetic::request("document.read", "doc1", "after")).outcome,
+              gateway::Outcome::internal_failure);
+    { std::lock_guard lock(hook->mutex); hook->release = true; }
+    hook->cv.notify_all(); worker.join();
+    EXPECT_EQ(outcome, gateway::Outcome::execution_succeeded);
+    EXPECT_EQ(host.executor->calls, 1U);
+}
+TEST(Publication, HeldStoreLockReportsBoundedFailureWithoutDispatch) {
+    struct Trace final : durable::Hooks {
+        std::optional<durable::StorageFailure> failure;
+        void reached(durable::Checkpoint) const override {}
+        void storage_failed(const durable::StorageFailure& f) const override {
+            const_cast<Trace*>(this)->failure = f;
+        }
+    };
+    synthetic::Directory dir; synthetic::Host host(dir.path); host.stop();
+    auto trace = std::make_shared<Trace>();
+    durable::Gateway gateway(host.store, host.budgets, host.approvals, host.auth, synthetic::policy(), host.executor, trace);
+    auto held = host.store.begin();
+    gateway::Outcome outcome = gateway::Outcome::execution_succeeded;
+    std::thread worker([&] { outcome = gateway.handle(host.credential, synthetic::request("document.read", "doc1", "locked")).outcome; });
+    worker.join();
+    held.commit();
+    EXPECT_EQ(outcome, gateway::Outcome::internal_failure);
+    ASSERT_TRUE(trace->failure);
+    EXPECT_EQ(trace->failure->phase, durable::OperationPhase::validation);
+    EXPECT_EQ(trace->failure->code, storage::ErrorCode::busy);
+    EXPECT_EQ(trace->failure->sqlite_primary, 0);
+    EXPECT_GE(trace->failure->local_lock_wait_us, 250000);
+    EXPECT_EQ(host.executor->calls, 0U);
 }
 } // namespace

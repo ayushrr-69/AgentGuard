@@ -133,6 +133,14 @@ Slow progress can therefore extend an individual request beyond five seconds.
 
 ## M6B1 policy publication
 
+Same-name legacy policies cannot be distinguished by their historical action
+hashes. Managed snapshots use a separate content-bound hash domain, preventing
+legacy approvals from crossing into managed publication. Legacy hosts must
+still keep names immutable. A trusted activation authority must bind proofs
+to the fresh incarnation and all policy and gateway fields. Randomness alone
+does not authenticate a gateway. A failed or stale acknowledgement leaves
+admission closed.
+
 Publisher proofs must authorize the exact digest and expected head. Agents
 and reviewers must not receive publisher authority. A trusted host is
 responsible for implementing that separation and the gateway acknowledgement

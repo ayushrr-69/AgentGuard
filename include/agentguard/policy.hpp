@@ -9,6 +9,8 @@
 #include <variant>
 #include <vector>
 
+namespace agentguard::publication { class Service; }
+
 namespace agentguard::policy {
 
 inline constexpr std::size_t max_policy_bytes = 1024 * 1024;
@@ -74,12 +76,16 @@ public:
     }
 
     [[nodiscard]] std::string_view version() const noexcept;
+    // Empty for independently parsed legacy snapshots.
+    [[nodiscard]] std::string_view managed_digest() const noexcept;
     [[nodiscard]] std::span<const Rule> rules() const noexcept;
     // Copies share the exact immutable snapshot. Separately parsed policies
     // never compare identical merely because their version names match.
     [[nodiscard]] bool same_instance(const PolicySnapshot& other) const noexcept { return data_ == other.data_; }
 
 private:
+    friend class agentguard::publication::Service;
+    [[nodiscard]] PolicySnapshot with_managed_digest(std::string digest) const;
     struct Data;
     std::shared_ptr<const Data> data_;
     PolicySnapshot(std::string version, std::vector<Rule> rules);
