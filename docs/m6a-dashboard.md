@@ -201,4 +201,6 @@ node node_modules/@playwright/test/cli.js test -c playwright.integration.config.
 
 The integration fixture uses port 18443 exclusively and checks ledger bytes
 after shutdown. Test artifacts and browser files must remain outside Git.
-The browser suites were discovered but have not been executed.
+This section records the initial preflight. The subsequent authorized browser
+execution, private dependencies and visual review are recorded in
+[the browser verification record](m6a-browser-preflight.md).

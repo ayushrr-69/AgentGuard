@@ -19,3 +19,21 @@ export function scopedFetch(ticket: Ticket, fetcher: typeof fetch = fetch): type
 export function pageHistory<T>(pages: readonly T[], page: T, max = 32): T[] {
   return [...pages, page].slice(-max);
 }
+
+// Browser notifications cannot cancel an authentication mutation. Coalesce
+// them and revalidate only after its outcome is known.
+export class AuthNotifications {
+  private mutating = false;
+  private pending = false;
+  begin() { this.mutating = true; }
+  notify(): boolean {
+    if (this.mutating) { this.pending = true; return false; }
+    return true;
+  }
+  end(revalidate: boolean): boolean {
+    this.mutating = false;
+    const refresh = this.pending && revalidate;
+    this.pending = false;
+    return refresh;
+  }
+}

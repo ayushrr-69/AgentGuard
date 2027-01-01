@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Generation, scopedFetch, pageHistory } from "../src/generation.ts";
+import { AuthNotifications, Generation, scopedFetch, pageHistory } from "../src/generation.ts";
 
 test("late and out-of-order responses cannot update a newer session", async () => {
   const generations = new Generation();
@@ -63,4 +63,22 @@ test("bounded audit history retains the original snapshot pages until explicit r
   assert.equal(pages.every(p => p.upper === 20), true);
   pages = [];
   assert.equal(pageHistory(pages, { upper: 25 })[0].upper, 25);
+});
+
+test("visibility and cross-tab notifications cannot interrupt delayed mutations", async () => {
+  for (const outcome of ["login", "rotation", "logout", "uncertain"]) {
+    const notifications = new AuthNotifications();
+    const generations = new Generation();
+    notifications.begin();
+    const ticket = generations.advance();
+    let complete;
+    const response = new Promise(resolve => { complete = resolve; });
+    const pending = response.then(() => notifications.end(outcome === "login" || outcome === "rotation"));
+    assert.equal(notifications.notify(), false); // visibility
+    assert.equal(notifications.notify(), false); // another tab
+    assert.equal(ticket.current(), true);
+    complete();
+    assert.equal(await pending, outcome === "login" || outcome === "rotation");
+    assert.equal(notifications.end(false), false);
+  }
 });

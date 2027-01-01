@@ -493,3 +493,18 @@ concurrency failure documented above and the later TSan failure at
 `f118660` remain unexplained. Passing runs do not establish a root cause.
 Hosted UID separation covers the tested synthetic configuration. It is not
 a general-purpose sandbox or a guarantee for arbitrary deployments.
+
+## M6A browser verification
+
+The authorized private Chromium run passed 9/9 mocked Playwright tests and
+4/4 real HTTPS integration tests. Axe checks passed for login and all five
+dashboard views at desktop and mobile widths. The HTTPS fixture checked that
+the ledger remained unchanged after shutdown. Frontend unit tests passed
+17/17, TypeScript validation and the production Vite build passed.
+
+The final embedded production build passed 281/281 CTest entries in Debug,
+ASan/UBSan and TSan. TSan used the documented process-local `setarch -R`
+workaround. Incompatible sanitizer configuration was rejected with exit
+code 1. See [browser provenance and reproduction](m6a-browser-preflight.md)
+for the authenticated Ubuntu package hashes, scoped library path, visual
+review, earlier failures and cleanup instructions.

@@ -49,9 +49,10 @@ export function Notice({ title, children, tone = "neutral" }: { title: string; c
   </div>;
 }
 function Table({ headings, children, label }: { headings: string[]; children: ReactNode; label: string }) {
-  return <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
+  return <div className="table-wrap"><p className="table-hint">Scroll horizontally to view additional columns.</p>
+    <div className="table-scroll" tabIndex={0} role="region" aria-label={label}>
     <table><thead><tr>{headings.map(h => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{children}</tbody></table>
-  </div>;
+  </div></div>;
 }
 function Metric({ label, value, detail, observation }: { label: string; value: ReactNode; detail: string; observation?: Observation }) {
   return <article className="metric"><div className="eyebrow">{label}</div><div className="metric-value">{value}</div>

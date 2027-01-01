@@ -1,6 +1,6 @@
 import { test, expect, chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdir } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 
@@ -70,7 +70,7 @@ test("real HTTPS session, CSRF, rotation and audit snapshot", async () => {
   await page.getByRole("button", { name: "Previous" }).click();
   expect(await page.locator("tbody tr").first().innerText()).toBe(first);
   await page.getByRole("button", { name: "Rotate session" }).click();
-  await expect(page.getByRole("status")).toContainText("Session rotated");
+  await expect(page.getByRole("status").filter({ hasText: "Session rotated." })).toBeVisible();
   await page.getByRole("button", { name: "Audit explorer" }).click();
   await expect(page.getByText("Page 1")).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
@@ -99,4 +99,30 @@ test("other tabs discard session data after rotation and logout", async () => {
   await first.getByRole("button", { name: "Sign out" }).click();
   await expect(second.getByLabel("Password")).toBeVisible();
   await expect(second.getByRole("button", { name: "Audit explorer" })).toHaveCount(0);
+});
+
+test("capture synthetic dashboard views for visual review", async () => {
+  const output = process.env.AGENTGUARD_SCREENSHOTS;
+  test.skip(!output, "Screenshot capture requires an explicit private output directory.");
+  await mkdir(output, { recursive: true, mode: 0o700 });
+  for (const [label, viewport] of [
+    ["desktop", { width: 1440, height: 900 }],
+    ["mobile", { width: 390, height: 844 }]
+  ]) {
+    const isolated = await browser.newContext({ viewport, ignoreHTTPSErrors: false });
+    try {
+      const page = await isolated.newPage();
+      await page.goto(origin);
+      await expect(page.getByLabel("Password")).toHaveValue("");
+      await page.screenshot({ path: join(output, label + "-login.png"), fullPage: true });
+      await signIn(page, "full");
+      for (const [view, name] of [["overview", "Overview"], ["audit", "Audit explorer"],
+        ["approvals", "Approvals"], ["budgets", "Budgets"], ["policy", "Policy status"]]) {
+        await page.getByRole("button", { name, exact: true }).click();
+        await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+        await expect(page.locator("section.content")).toHaveAttribute("aria-busy", "false");
+        await page.screenshot({ path: join(output, label + "-" + view + ".png"), fullPage: view !== "audit" });
+      }
+    } finally { await isolated.close(); }
+  }
 });

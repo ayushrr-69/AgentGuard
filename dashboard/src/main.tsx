@@ -5,7 +5,7 @@ import { ApiError, auditPath, correlationValid, decodeData, errorLabel, request,
 import { DataView, Icon, Mark, Notice, Observed, sections, useObservationClock } from "./views.tsx";
 import { logoutFailure, restorationFailure } from "./auth-state.ts";
 import { loginOperator, logoutOperator, restoreOperator, rotateOperator } from "./auth.ts";
-import { Generation, scopedFetch, pageHistory, type Ticket } from "./generation.ts";
+import { AuthNotifications, Generation, scopedFetch, pageHistory, type Ticket } from "./generation.ts";
 import "./style.css";
 
 type Phase = "checking" | "signedout" | "limited" | "error" | "active" | "logout_unconfirmed";
@@ -135,6 +135,7 @@ function App() {
   const channel = useRef<BroadcastChannel | null>(null);
   const busyRef = useRef(false);
   const needsConfirmation = useRef(false);
+  const notifications = useRef(new AuthNotifications());
   const begin = useCallback(() => {
     const next = generation.current.advance();
     setTicket(next); setSession(null); setEpoch(x => x + 1);
@@ -173,11 +174,12 @@ function App() {
     void restore();
     const bc = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("agentguard-session");
     channel.current = bc;
-    if (bc) bc.onmessage = event => {
-      if (event.data === "session-changed" && !needsConfirmation.current) void restore();
+    const notify = () => {
+      if (!needsConfirmation.current && notifications.current.notify()) void restore();
     };
+    if (bc) bc.onmessage = event => { if (event.data === "session-changed") notify(); };
     const visible = () => {
-      if (document.visibilityState === "visible" && !needsConfirmation.current) void restore();
+      if (document.visibilityState === "visible") notify();
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
@@ -193,20 +195,25 @@ function App() {
     const values = new FormData(form);
     const id = String(values.get("operator") ?? "");
     const password = String(values.get("password") ?? "");
-    form.reset(); const t = begin(); setPhase("checking"); setMessage("");
+    form.reset(); notifications.current.begin(); const t = begin(); setPhase("checking"); setMessage("");
     try {
       const result = await loginOperator(id, password, scopedFetch(t));
       if (t.current()) activate(result);
     } catch (e) {
       if (!t.current()) return;
-      setPhase(e instanceof ApiError && e.status === 401 && e.code === "login_failed" ? "signedout" :
+      const rejected = e instanceof ApiError && e.status === 401 && e.code === "login_failed";
+      if (!rejected) needsConfirmation.current = true;
+      setPhase(rejected ? "signedout" :
         e instanceof ApiError && e.status === 429 ? "limited" : "error");
-      setMessage(errorLabel(e));
-    } finally { finish(t); announce(); }
+      setMessage((rejected ? "" : "Sign-in was not confirmed. Restore the session to continue. ") + errorLabel(e));
+    } finally {
+      finish(t); announce();
+      if (notifications.current.end(t.current() && !needsConfirmation.current)) void restore();
+    }
   };
   const logout = async () => {
     if (busyRef.current) return;
-    const token = csrf.current; const t = begin(); setPhase("checking"); setMessage("");
+    const token = csrf.current; notifications.current.begin(); const t = begin(); setPhase("checking"); setMessage("");
     try {
       await logoutOperator(token, scopedFetch(t));
       if (!t.current()) return;
@@ -220,11 +227,11 @@ function App() {
         setPhase("logout_unconfirmed");
         setMessage("Logout was not confirmed. The server session may still be active. " + errorLabel(e));
       }
-    } finally { finish(t); announce(); }
+    } finally { finish(t); announce(); notifications.current.end(false); }
   };
   const rotate = async () => {
     if (busyRef.current) return;
-    const token = csrf.current; const t = begin(); setPhase("checking"); setMessage("");
+    const token = csrf.current; notifications.current.begin(); const t = begin(); setPhase("checking"); setMessage("");
     try {
       await rotateOperator(token, scopedFetch(t));
       const result = await restoreOperator(scopedFetch(t));
@@ -237,7 +244,10 @@ function App() {
       needsConfirmation.current = true;
       setPhase(e instanceof ApiError && e.status === 429 ? "limited" : "error");
       setMessage("Rotation was not confirmed. Restore the session to continue. " + errorLabel(e));
-    } finally { finish(t); announce(); }
+    } finally {
+      finish(t); announce();
+      if (notifications.current.end(t.current() && !needsConfirmation.current)) void restore();
+    }
   };
   if (phase !== "active" || !session) return <main className="auth-layout">
     <div className="auth-brand"><Mark/><strong>AgentGuard</strong><span>Management console</span></div>
@@ -255,9 +265,9 @@ function App() {
       </form>}
     </div><p className="auth-foot">Controlled synthetic local testing</p>
   </main>;
-  return <><div className="session-bar"><span><span className="session-dot"/>Operator · {session.operator}</span>
+  return <><header className="session-bar"><span><span className="session-dot"/>Operator · {session.operator}</span>
     <div><button className="text-button" disabled={busy} onClick={() => void rotate()}>Rotate session</button>
-      <button className="text-button" disabled={busy} onClick={() => void logout()}>Sign out</button></div></div>
+      <button className="text-button" disabled={busy} onClick={() => void logout()}>Sign out</button></div></header>
     {message && <div className="banner" role="status">{message}</div>}
     <Workspace key={epoch} session={session} invalidate={invalidate} ticket={ticket}/></>;
 }

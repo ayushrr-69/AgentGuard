@@ -93,6 +93,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByRole("button", { name, exact: true }).click();
       await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
       await expect(page.locator("section.content")).toHaveAttribute("aria-busy", "false");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     }
   });
@@ -137,4 +138,63 @@ test("invalid cursor and malformed response fail visibly", async ({ page }) => {
   await page.route("**/api/v1/budgets", route => route.fulfill({ json: { broken: true } }));
   await page.getByRole("button", { name: "Budgets" }).click();
   await expect(page.getByRole("alert")).toContainText("malformed");
+});
+
+test("incorrect credentials and expired sessions are explicit", async ({ page }) => {
+  await mockService(page);
+  await page.route("**/api/v1/auth/login", route => route.fulfill({ status: 401, json: { error: "login_failed" } }));
+  await page.goto("/");
+  await page.getByLabel("Operator ID").fill("synthetic");
+  await page.getByLabel("Password").fill("incorrect-synthetic");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("alert")).toContainText("not accepted");
+  await expect(page.getByLabel("Password")).toHaveValue("");
+  await page.unroute("**/api/v1/auth/login");
+  await page.getByLabel("Operator ID").fill("synthetic");
+  await page.getByLabel("Password").fill("synthetic-only");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  await page.route("**/api/v1/approvals", route => route.fulfill({ status: 401, json: { error: "session_expired" } }));
+  await page.getByRole("button", { name: "Approvals" }).click();
+  await expect(page.getByRole("alert")).toContainText("expired");
+  await expect(page.getByLabel("Password")).toBeVisible();
+});
+
+test("notifications do not interrupt a delayed login or conceal an uncertain logout", async ({ page }) => {
+  await mockService(page);
+  let releaseLogin!: () => void;
+  const loginGate = new Promise<void>(resolve => { releaseLogin = resolve; });
+  await page.route("**/api/v1/auth/login", async route => { await loginGate; await route.fallback(); });
+  await page.goto("/");
+  await page.getByLabel("Operator ID").fill("synthetic");
+  await page.getByLabel("Password").fill("synthetic-only");
+  const sent = page.waitForRequest("**/api/v1/auth/login");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await sent;
+  const notify = () => page.evaluate(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise<void>(resolve => {
+      const channel = new BroadcastChannel("agentguard-session");
+      channel.onmessage = () => { channel.close(); resolve(); };
+      const sender = new BroadcastChannel("agentguard-session");
+      sender.postMessage("session-changed"); sender.close();
+    });
+  });
+  await notify();
+  releaseLogin();
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+  let releaseLogout!: () => void;
+  const logoutGate = new Promise<void>(resolve => { releaseLogout = resolve; });
+  await page.route("**/api/v1/auth/logout", async route => {
+    await logoutGate; await route.fulfill({ status: 503, json: { error: "unavailable" } });
+  });
+  const logoutSent = page.waitForRequest("**/api/v1/auth/logout");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await logoutSent;
+  await notify();
+  releaseLogout();
+  await expect(page.getByRole("alert")).toContainText("Logout was not confirmed");
+  await notify();
+  await expect(page.getByRole("alert")).toContainText("Logout was not confirmed");
+  await expect(page.getByRole("heading", { name: "Overview", exact: true })).toHaveCount(0);
 });
