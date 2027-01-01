@@ -1,6 +1,7 @@
 #include "agentguard/storage.hpp"
 #include "agentguard/approval.hpp"
 #include "agentguard/budget.hpp"
+#include "agentguard/publication.hpp"
 #include "durable_internal.hpp"
 #include "schema.hpp"
 #include "validation.hpp"
@@ -15,6 +16,7 @@
 #include <chrono>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <tuple>
@@ -61,6 +63,7 @@ bool valid_event(const AuditEvent& e) {
     case AuditKind::budget_settlement:
         return e.outcome == AuditOutcome::confirmed_success || e.outcome == AuditOutcome::confirmed_no_effect ||
                e.outcome == AuditOutcome::retained_uncertain;
+    case AuditKind::policy_publication: return e.outcome == AuditOutcome::published;
     }
     return false;
 }
@@ -150,6 +153,7 @@ std::string_view to_string(AuditKind k) noexcept {
     case AuditKind::approval_claim: return "APPROVAL_CLAIM";
     case AuditKind::budget_reservation: return "BUDGET_RESERVATION";
     case AuditKind::budget_settlement: return "BUDGET_SETTLEMENT";
+    case AuditKind::policy_publication: return "POLICY_PUBLICATION";
     }
     return "UNKNOWN";
 }
@@ -167,6 +171,7 @@ std::string_view to_string(AuditOutcome o) noexcept {
     case AuditOutcome::confirmed_success: return "CONFIRMED_SUCCESS";
     case AuditOutcome::confirmed_no_effect: return "CONFIRMED_NO_EFFECT";
     case AuditOutcome::retained_uncertain: return "RETAINED_UNCERTAIN";
+    case AuditOutcome::published: return "PUBLISHED";
     }
     return "UNKNOWN";
 }
@@ -212,13 +217,13 @@ struct Store::Impl {
         constexpr std::array<std::pair<const char*, const char*>, 3> expected{{
             {"state_records", state_sql}, {"audit_events", audit_sql}, {"audit_correlation", index_sql}}};
         if (scalar("SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") !=
-            (version == 1 ? 3 : version == 2 ? 6 : version == 3 ? 9 : version == 4 ? 11 : 13))
+            (version == 1 ? 3 : version == 2 ? 6 : version == 3 ? 9 : version == 4 ? 11 : version == 5 ? 13 : 18))
             throw Error(ErrorCode::unsupported_schema);
         for (const auto& [name, sql] : expected) {
             auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
             s.text(1, name);
             const auto* wanted = version >= 2 && std::string_view(name) == "audit_events"
-                ? (version == 2 ? audit_v2_sql : audit_v3_sql) : sql;
+                ? (version == 2 ? audit_v2_sql : version >= 6 ? audit_v6_sql : audit_v3_sql) : sql;
             if (!s.row() || s.text_value(0, 4096) != wanted) throw Error(ErrorCode::unsupported_schema);
             s.done();
         }
@@ -264,6 +269,19 @@ struct Store::Impl {
                 s.done();
             }
         }
+        if (version >= 6) {
+            const std::pair<const char*, const char*> objects[] = {
+                {"policy_versions", versions_sql}, {"policy_head", head_sql},
+                {"policy_versions_no_update", immutable_update_sql},
+                {"policy_versions_no_delete", immutable_delete_sql},
+                {"policy_versions_no_replace", immutable_insert_sql}};
+            for (const auto& [name, sql] : objects) {
+                auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
+                s.text(1, name);
+                if (!s.row() || s.text_value(0, 4096) != sql) throw Error(ErrorCode::unsupported_schema);
+                s.done();
+            }
+        }
     }
     void migrate_audit(const char* new_sql, int source_version) {
         exec("DROP INDEX audit_correlation");
@@ -283,8 +301,8 @@ struct Store::Impl {
                     const auto correlation = rows.text_value(1, 32);
                     const auto kind = rows.number(2), outcome = rows.number(3), timestamp = rows.number(4);
                     if (sequence <= 0 || (last && sequence <= *last) ||
-                        kind < 1 || kind > (source_version == 1 ? 3 : 4) ||
-                        outcome < 1 || outcome > (source_version == 1 ? 7 : 8) ||
+                        kind < 1 || kind > (source_version == 1 ? 3 : source_version == 2 ? 4 : 6) ||
+                        outcome < 1 || outcome > (source_version == 1 ? 7 : source_version == 2 ? 8 : 12) ||
                         !valid_event({correlation, static_cast<AuditKind>(kind),
                                       static_cast<AuditOutcome>(outcome), timestamp}))
                         throw Error(ErrorCode::constraint, SQLITE_CONSTRAINT);
@@ -313,6 +331,21 @@ struct Store::Impl {
             budget = 100;
             check(rc);
         }
+    }
+    void validate_migration_data() {
+        // SQLite checks table/index consistency, storage types and declared
+        // constraints. The page cap is already applied. Retain a finite
+        // migration-only VM budget and restore the ordinary budget on exit.
+        bool ok = false;
+        budget = 100000;
+        const int rc = sqlite3_exec(db, "PRAGMA integrity_check(1)",
+            [](void* p, int n, char** values, char**) {
+                *static_cast<bool*>(p) = n == 1 && values[0] && std::string_view(values[0]) == "ok";
+                return 0;
+            }, &ok, nullptr);
+        budget = 100;
+        check(rc);
+        if (!ok) throw Error(ErrorCode::constraint, SQLITE_CONSTRAINT);
     }
     void initialize() {
         exec("BEGIN IMMEDIATE");
@@ -360,6 +393,18 @@ struct Store::Impl {
                 exec(intents_sql);
                 exec(intent_index_sql);
                 exec("PRAGMA user_version=5");
+                version = 5;
+            }
+            if (version == 5) {
+                verify_schema(5);
+                validate_migration_data();
+                migrate_audit(audit_v6_sql, 5);
+                exec(versions_sql);
+                exec(head_sql);
+                exec(immutable_update_sql);
+                exec(immutable_delete_sql);
+                exec(immutable_insert_sql);
+                exec("PRAGMA user_version=6");
             }
             verify_schema(schema_version);
             exec("COMMIT");
@@ -388,7 +433,9 @@ Store::Store(const std::string& path) : impl_(std::make_shared<Impl>()) {
     check(sqlite3_busy_timeout(db, static_cast<int>(lock_timeout.count())));
     check(sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr));
     check(sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr));
-    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 4096);
+    // Canonical policies may occupy up to 64 KiB; other fields retain
+    // their smaller application-level bounds.
+    sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 131072);
     sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, 8192);
     sqlite3_limit(db, SQLITE_LIMIT_COLUMN, 16);
     sqlite3_limit(db, SQLITE_LIMIT_VARIABLE_NUMBER, 16);
@@ -507,7 +554,7 @@ AuditPage Store::read_audit_page(std::string_view correlation, std::size_t limit
         const auto sequence = s.number(0);
         const auto kind = s.number(2);
         const auto outcome = s.number(3);
-        if (sequence <= previous || kind < 1 || kind > 6 || outcome < 1 || outcome > 12)
+        if (sequence <= previous || kind < 1 || kind > 7 || outcome < 1 || outcome > 13)
             throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
         AuditEvent event{s.text_value(1, 32), static_cast<AuditKind>(kind),
                          static_cast<AuditOutcome>(outcome), s.number(4)};
@@ -1407,3 +1454,6 @@ std::vector<Status> Journal::unresolved(std::string_view after, std::size_t limi
     return result;
 }
 } // namespace agentguard::durable
+
+// Shares the private transaction adapter without exposing arbitrary SQL.
+#include "publication.inc"

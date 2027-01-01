@@ -123,3 +123,13 @@ authentication and read permissions. It uses the typed read-only projection
 library and has no credential-bearing gateway transport. Runtime status and
 active policy remain unavailable without a trusted acknowledgement bridge.
 Browser integration and management mutations remain separate work.
+
+## M6B1 publication boundary
+
+The [publication component](m6b1-policy-publication.md) validates and stores
+immutable policy versions, the published head and audit evidence in one
+transaction. A separate synthetic activation gate binds acknowledgements to
+the intended gateway, version, digest and generation. A stored head does
+not establish runtime activation. A fixed-snapshot durable gateway can
+check the synthetic admission fence. Coordinating all deployed gateways
+and publication callers remains a separately reviewed integration.

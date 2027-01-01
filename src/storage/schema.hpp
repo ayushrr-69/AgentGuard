@@ -3,7 +3,7 @@
 // Shared exact SQLite DDL for the durable storage contract.
 namespace agentguard::storage::schema {
 inline constexpr int application_id = 0x41474744;
-inline constexpr int schema_version = 5;
+inline constexpr int schema_version = 6;
 inline constexpr char state_sql[] =
     "CREATE TABLE state_records (key TEXT PRIMARY KEY NOT NULL CHECK(length(key) BETWEEN 1 AND 64),"
     "value BLOB NOT NULL CHECK(length(value)<=1024)) STRICT";
@@ -68,4 +68,29 @@ inline constexpr char intents_sql[] =
     "created_ms INTEGER NOT NULL CHECK(created_ms>0),seal BLOB NOT NULL CHECK(length(seal)=32),"
     "UNIQUE(issuer,subject,request_id)) STRICT";
 inline constexpr char intent_index_sql[] = "CREATE INDEX unresolved_intents ON dispatch_intents(state,id)";
+inline constexpr char audit_v6_sql[] =
+    "CREATE TABLE audit_events (sequence INTEGER PRIMARY KEY,correlation TEXT NOT NULL "
+    "CHECK(length(correlation)=32 AND correlation NOT GLOB '*[^0-9a-f]*'),"
+    "kind INTEGER NOT NULL,outcome INTEGER NOT NULL,timestamp_ms INTEGER NOT NULL CHECK(timestamp_ms>0),"
+    "CHECK((kind=1 AND outcome IN (1,2,3)) OR (kind=2 AND outcome=4) OR "
+    "(kind=3 AND outcome IN (5,6,7)) OR (kind=4 AND outcome=8) OR "
+    "(kind=5 AND outcome=9) OR (kind=6 AND outcome IN (10,11,12)) OR (kind=7 AND outcome=13))) STRICT";
+inline constexpr char versions_sql[] =
+    "CREATE TABLE policy_versions (version TEXT PRIMARY KEY NOT NULL CHECK(length(version) BETWEEN 1 AND 128),"
+    "digest BLOB NOT NULL CHECK(length(digest)=32),"
+    "canonical BLOB NOT NULL CHECK(length(canonical) BETWEEN 1 AND 65536),"
+    "published_ms INTEGER NOT NULL CHECK(published_ms>0),"
+    "issuer TEXT NOT NULL,subject TEXT NOT NULL) STRICT";
+inline constexpr char head_sql[] =
+    "CREATE TABLE policy_head (singleton INTEGER PRIMARY KEY CHECK(singleton=1),version TEXT NOT NULL) STRICT";
+inline constexpr char immutable_update_sql[] =
+    "CREATE TRIGGER policy_versions_no_update BEFORE UPDATE ON policy_versions "
+    "BEGIN SELECT RAISE(ABORT,'immutable policy'); END";
+inline constexpr char immutable_delete_sql[] =
+    "CREATE TRIGGER policy_versions_no_delete BEFORE DELETE ON policy_versions "
+    "BEGIN SELECT RAISE(ABORT,'immutable policy'); END";
+inline constexpr char immutable_insert_sql[] =
+    "CREATE TRIGGER policy_versions_no_replace BEFORE INSERT ON policy_versions "
+    "WHEN EXISTS(SELECT 1 FROM policy_versions WHERE version=NEW.version) "
+    "BEGIN SELECT RAISE(ABORT,'immutable policy'); END";
 } // namespace agentguard::storage::schema

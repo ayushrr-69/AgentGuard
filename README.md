@@ -19,8 +19,9 @@ and the [Ollama adapter](docs/m4b-ollama.md) use the protected gateway.
 [M4C demonstrations](docs/m4c-demonstration.md) were independently reviewed.
 The recorded model run exercised 7/11 intended attempts. M5 is approved,
 including hosted [cross-UID verification](docs/verification.md#m5-closure).
-M6A includes a synthetic, read-only [management dashboard](docs/m6a-dashboard.md)
-and HTTPS service under review. M6B and M6C remain unstarted.
+M6A provides the approved synthetic, read-only [management dashboard](docs/m6a-dashboard.md).
+The [M6B1 publication foundation](docs/m6b1-policy-publication.md) is under
+independent review. M6B2, M6B3 and M6C remain unstarted.
 
 ## Architecture
 

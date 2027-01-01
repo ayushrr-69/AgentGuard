@@ -65,17 +65,17 @@ Json permissions(Permissions p) {
 // Reader validates the enum pairs before returning an audit record.
 const char* audit_kind_name(agentguard::storage::AuditKind kind) {
     constexpr const char* names[] = {"DECISION","DISPATCH_INTENT","EXECUTION_RESULT",
-        "APPROVAL_CLAIM","BUDGET_RESERVATION","BUDGET_SETTLEMENT"};
+        "APPROVAL_CLAIM","BUDGET_RESERVATION","BUDGET_SETTLEMENT","POLICY_PUBLICATION"};
     auto n = static_cast<int>(kind);
-    if (n < 1 || n > 6) throw std::invalid_argument("invalid audit kind");
+    if (n < 1 || n > 7) throw std::invalid_argument("invalid audit kind");
     return names[n-1];
 }
 const char* audit_outcome_name(agentguard::storage::AuditOutcome outcome) {
     constexpr const char* names[] = {"ALLOWED","DENIED","APPROVAL_REQUIRED","PENDING",
         "SUCCEEDED","FAILED_NO_EFFECT","UNCERTAIN","CLAIMED","RESERVED",
-        "CONFIRMED_SUCCESS","CONFIRMED_NO_EFFECT","RETAINED_UNCERTAIN"};
+        "CONFIRMED_SUCCESS","CONFIRMED_NO_EFFECT","RETAINED_UNCERTAIN","PUBLISHED"};
     auto n = static_cast<int>(outcome);
-    if (n < 1 || n > 12) throw std::invalid_argument("invalid audit outcome");
+    if (n < 1 || n > 13) throw std::invalid_argument("invalid audit outcome");
     return names[n-1];
 }
 struct Service {

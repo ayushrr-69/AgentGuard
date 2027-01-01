@@ -1,7 +1,8 @@
 # M6 implementation plan
 
-M6A has a read-only C++ projection foundation and synthetic HTTPS service
-and React dashboard under review. The
+M6A is [closed](m6a-closure.md) for controlled synthetic local development.
+M6B1 provides the [policy publication foundation](m6b1-policy-publication.md)
+for independent review. The
 [security design](m6a-management-security.md) and
 [dependency preflight](m6a-dependency-preflight.md) describe the proposed
 service and frontend. See the [dashboard guide](m6a-dashboard.md) for the
@@ -67,12 +68,26 @@ handling and accessible keyboard navigation. Test C++ projections with
 synthetic databases, HTTP authorization and origin checks, and browser
 loading, empty, error and pagination states. Ordinary CI uses fixtures.
 
-## M6B — Policy and approval management
+## M6B1 — Policy publication foundation
+
+Validate and durably publish immutable versions with expected-head comparison
+and required audit evidence. A synthetic activation gate demonstrates
+acknowledgement and blocked admission during uncertainty. Publication alone
+does not activate a running gateway. See the
+[transaction and activation contract](m6b1-policy-publication.md).
+
+## M6B2 — Authenticated human approval authority
+
+Integrate a separately authenticated reviewer with exact action binding,
+expiry, self-approval prevention and durable decision evidence. Review
+authority must remain distinct from agent and publisher authority.
+
+## M6B3 — Secure management API and React integration
 
 Add separate publisher and reviewer permissions. Parse proposed policy text
 with the existing strict parser, show validation errors and a bounded diff,
 and publish only after server authorization. Store immutable versions and
-their digests. Use compare-and-swap on the active version and commit the
+their digests. Use compare-and-swap on the published version and commit the
 publication and required audit together. Reject stale edits and duplicate
 versions with conflicting contents. Define gateway activation and recovery
 explicitly before enabling publication. Existing requests retain their

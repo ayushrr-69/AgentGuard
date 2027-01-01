@@ -7,6 +7,21 @@ the read-only workspace. The browser renders typed observations and keeps CSRF
 values in memory. Navigation does not grant access. The service checks every
 permission and the dashboard cannot dispatch tools or decide approvals.
 
+## M6B1 synthetic policy publication
+
+Run `publication_demo` from the native Linux CMake build. It creates a private
+temporary SQLite ledger, validates and publishes a synthetic policy, rejects
+conflicting and stale updates, and demonstrates a synthetic acknowledgement.
+Reopening the ledger recovers the publication but leaves activation
+unacknowledged. The demo removes its private directory on exit.
+
+The published head is the latest durable version. The activation gate is a
+separate host-side contract. A gateway must acknowledge the exact version
+and digest before the gate admits a new binding. An in-flight request keeps
+its original snapshot. No running gateway is reloaded by the demo.
+See [the publication contract](m6b1-policy-publication.md) for recovery
+and deployment limitations.
+
 ## M3D in practice
 
 On Linux, run `durable_demo` from the CMake build directory. It creates a

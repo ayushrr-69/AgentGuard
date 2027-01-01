@@ -1,4 +1,5 @@
 #include "../examples/durable_synthetic.hpp"
+#include "storage_legacy_fixture.hpp"
 #include "agentguard/local_transport.hpp"
 #include <gtest/gtest.h>
 #include <sqlite3.h>
@@ -426,11 +427,12 @@ TEST(DurableStorage, MigratesV4WithoutReinterpretingLegacyReservation) {
     }
     {
         Raw raw(db(dir));
+        raw.exec(synthetic_v5_downgrade().c_str());
         raw.exec("BEGIN; DROP TABLE dispatch_intents; PRAGMA user_version=4; COMMIT");
     }
     Host migrated(dir.path);
     Raw raw(db(dir));
-    EXPECT_EQ(raw.number("PRAGMA user_version"), 5);
+    EXPECT_EQ(raw.number("PRAGMA user_version"), 6);
     EXPECT_EQ(raw.number("SELECT count(*) FROM dispatch_intents"), 0);
     EXPECT_EQ(migrated.budgets.document_balance("doc1").reserved, 1);
     EXPECT_EQ(migrated.store.read_audit(reservation).size(), 1U);
@@ -440,6 +442,7 @@ TEST(DurableStorage, FailedMigrationLeavesV4Intact) {
     Directory dir;
     { Host host(dir.path); }
     Raw raw(db(dir));
+    raw.exec(synthetic_v5_downgrade().c_str());
     raw.exec("BEGIN; DROP TABLE dispatch_intents; PRAGMA user_version=4; CREATE TABLE conflicting(x); COMMIT");
     EXPECT_THROW((storage::Store(db(dir))), storage::Error);
     EXPECT_EQ(raw.number("PRAGMA user_version"), 4);

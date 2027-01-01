@@ -130,3 +130,21 @@ local processes. Restrict this service to controlled synthetic local testing.
 The pinned server clears the stream maximum timeout after header parsing
 and exposes no server-wide absolute deadline through the configured API.
 Slow progress can therefore extend an individual request beyond five seconds.
+
+## M6B1 policy publication
+
+Publisher proofs must authorize the exact digest and expected head. Agents
+and reviewers must not receive publisher authority. A trusted host is
+responsible for implementing that separation and the gateway acknowledgement
+channel. SQLite transaction integrity assumes a trusted private database
+directory. Immutable version triggers protect normal writes, not a hostile
+database owner.
+
+Publication is not activation. The synthetic gate blocks new bindings while
+suspended, pending or uncertain and rejects stale acknowledgements. A
+fixed-snapshot durable gateway can require the gate at admission. Legacy
+gateways without the optional fence retain their startup behavior. A future
+integration must coordinate all admissions and approval claims across
+gateways before enabling publication in a deployment. In-flight snapshots
+remain immutable. Uncertain commits and acknowledgements require trusted
+reconciliation without automatic retries.

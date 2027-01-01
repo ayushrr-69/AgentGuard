@@ -514,3 +514,23 @@ review, earlier failures and cleanup instructions.
 The approved dashboard candidate passed the
 [master CI run](https://github.com/ayushrr-69/AgentGuard/actions/runs/53133123260).
 See the [closure record](m6a-closure.md) for the review scope and limitations.
+
+## M6B1 publication verification
+
+The [publication contract](m6b1-policy-publication.md) maps the focused
+tests to publication, migration and admission requirements. The synthetic
+demonstration is `publication_demo` from the Linux build directory.
+
+The final local native builds and full CTest runs exited 0 in Debug,
+ASan/UBSan and TSan, with 293/293 in each profile. CTest elapsed times were
+362.27s, 504.32s and 645.73s respectively. TSan used process-local
+`setarch -R` and `TSAN_OPTIONS=halt_on_error=1`. The sanitizer combination
+configure check exited 1 with the expected rejection. The frontend type
+checks, 17/17 unit tests and production build passed. The embedded asset
+and management no-execution-symbol tests passed in all three suites.
+
+Intermediate builds caught a test fixture compilation error and were
+restarted after correction. Earlier verification runs were interrupted
+when the immutable insert guard, migration validation and admission fence
+were strengthened. The final full runs above include those changes.
+The historical intermittent durable-concurrency failure remains unresolved.

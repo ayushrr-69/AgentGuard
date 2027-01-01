@@ -49,7 +49,7 @@ public:
     Gateway(storage::Store&, budget::Service&, approval::Service&,
             std::shared_ptr<const gateway::Authenticator>, policy::PolicySnapshot,
             std::shared_ptr<gateway::DocumentExecutor>, std::shared_ptr<const Hooks> = {},
-            std::shared_ptr<DatabaseOwner> = {});
+            std::shared_ptr<DatabaseOwner> = {}, std::shared_ptr<const policy::Admission> = {});
     ~Gateway();
     Gateway(const Gateway&) = delete;
     Gateway& operator=(const Gateway&) = delete;

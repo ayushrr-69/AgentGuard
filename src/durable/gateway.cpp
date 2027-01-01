@@ -139,12 +139,14 @@ struct Gateway::Impl {
     const policy::PolicySnapshot snapshot;
     const std::shared_ptr<gateway::DocumentExecutor> executor;
     const std::shared_ptr<const Hooks> hooks;
+    const std::shared_ptr<const policy::Admission> admission;
     Impl(storage::Store& store, budget::Service& budget, approval::Service& a,
          std::shared_ptr<const gateway::Authenticator> identity, policy::PolicySnapshot policy,
-         std::shared_ptr<gateway::DocumentExecutor> e, std::shared_ptr<const Hooks> h, std::shared_ptr<DatabaseOwner> o)
+         std::shared_ptr<gateway::DocumentExecutor> e, std::shared_ptr<const Hooks> h, std::shared_ptr<DatabaseOwner> o,
+         std::shared_ptr<const policy::Admission> fence)
         : database_owner(std::move(o)), owner(database_owner ? nullptr : std::make_unique<Owner>(store)),
           journal(budget), approvals(a), auth(std::move(identity)),
-          snapshot(std::move(policy)), executor(std::move(e)), hooks(std::move(h)) {
+          snapshot(std::move(policy)), executor(std::move(e)), hooks(std::move(h)), admission(std::move(fence)) {
         if ((database_owner && database_owner->path() != store.path()) ||
             !budget.uses(store) || !a.uses(store) || !auth || !executor)
             throw std::invalid_argument("invalid durable gateway dependencies");
@@ -156,9 +158,9 @@ struct Gateway::Impl {
 Gateway::Gateway(storage::Store& store, budget::Service& budget, approval::Service& approvals,
                  std::shared_ptr<const gateway::Authenticator> auth, policy::PolicySnapshot policy,
                  std::shared_ptr<gateway::DocumentExecutor> executor, std::shared_ptr<const Hooks> hooks,
-                 std::shared_ptr<DatabaseOwner> owner)
+                 std::shared_ptr<DatabaseOwner> owner, std::shared_ptr<const policy::Admission> admission)
     : impl_(std::make_unique<Impl>(store, budget, approvals, std::move(auth), std::move(policy),
-                                  std::move(executor), std::move(hooks), std::move(owner))) {}
+                                  std::move(executor), std::move(hooks), std::move(owner), std::move(admission))) {}
 Gateway::~Gateway() = default;
 std::optional<policy::Principal> Gateway::authenticate(std::string_view credential) const {
     return impl_->auth->authenticate(credential);
@@ -168,6 +170,10 @@ Result Gateway::handle(std::string_view credential, std::string_view json) const
     try {
         auto principal = impl_->auth->authenticate(credential);
         if (!principal) return {O::authentication_rejected, {}, {}};
+        // This check is the admission point. A request admitted before a
+        // later stage retains this gateway's immutable snapshot.
+        if (impl_->admission && !impl_->admission->permits(impl_->snapshot))
+            return {O::internal_failure, {}, {}};
         auto parsed = gateway::detail::RequestParser::parse_envelope(json, true);
         using RequestError = gateway::detail::RequestError;
         if (const auto* e = std::get_if<RequestError>(&parsed))

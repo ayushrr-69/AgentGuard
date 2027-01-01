@@ -75,11 +75,22 @@ public:
 
     [[nodiscard]] std::string_view version() const noexcept;
     [[nodiscard]] std::span<const Rule> rules() const noexcept;
+    // Copies share the exact immutable snapshot. Separately parsed policies
+    // never compare identical merely because their version names match.
+    [[nodiscard]] bool same_instance(const PolicySnapshot& other) const noexcept { return data_ == other.data_; }
 
 private:
     struct Data;
     std::shared_ptr<const Data> data_;
     PolicySnapshot(std::string version, std::vector<Rule> rules);
+};
+
+// Optional trusted host admission fence for a fixed-snapshot durable gateway.
+// A successful check admits an in-flight request with that immutable snapshot.
+class Admission {
+public:
+    virtual ~Admission() = default;
+    [[nodiscard]] virtual bool permits(const PolicySnapshot&) const = 0;
 };
 
 // These inputs must be supplied by a trusted gateway after authentication and

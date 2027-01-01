@@ -12,6 +12,7 @@
 namespace agentguard::approval { class Service; }
 namespace agentguard::budget { class Service; }
 namespace agentguard::durable { class Journal; }
+namespace agentguard::publication { class Service; }
 namespace agentguard::storage {
 
 inline constexpr std::size_t max_state_key = 64;
@@ -36,11 +37,12 @@ private:
 
 // Numeric values are persisted and must never be reassigned.
 enum class AuditKind : int { decision = 1, dispatch_intent = 2, execution_result = 3, approval_claim = 4,
-                             budget_reservation = 5, budget_settlement = 6 };
+                             budget_reservation = 5, budget_settlement = 6, policy_publication = 7 };
 enum class AuditOutcome : int {
     allowed = 1, denied = 2, approval_required = 3, pending = 4,
     succeeded = 5, failed_no_effect = 6, uncertain = 7, claimed = 8,
-    reserved = 9, confirmed_success = 10, confirmed_no_effect = 11, retained_uncertain = 12
+    reserved = 9, confirmed_success = 10, confirmed_no_effect = 11, retained_uncertain = 12,
+    published = 13
 };
 [[nodiscard]] std::string_view to_string(AuditKind) noexcept;
 [[nodiscard]] std::string_view to_string(AuditOutcome) noexcept;
@@ -86,6 +88,7 @@ public:
         friend class agentguard::approval::Service;
         friend class agentguard::budget::Service;
         friend class agentguard::durable::Journal;
+        friend class agentguard::publication::Service;
         struct Scope;
         explicit Transaction(std::shared_ptr<Impl> impl);
         std::unique_ptr<Scope> scope_;
@@ -110,6 +113,7 @@ private:
     friend class agentguard::approval::Service;
     friend class agentguard::budget::Service;
     friend class agentguard::durable::Journal;
+    friend class agentguard::publication::Service;
     std::shared_ptr<Impl> impl_;
 };
 

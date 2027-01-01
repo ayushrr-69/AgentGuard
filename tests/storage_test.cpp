@@ -2,6 +2,7 @@
 #include "agentguard/approval.hpp"
 #include "agentguard/budget.hpp"
 #include "policy_test_helpers.hpp"
+#include "storage_legacy_fixture.hpp"
 
 #include <gtest/gtest.h>
 #include <sqlite3.h>
@@ -759,7 +760,7 @@ TEST(Approval, MigratesV1WithoutLosingStateOrAudit) {
     Store reopened(temp.path());
     EXPECT_EQ(reopened.read_audit(correlation).size(), 1U);
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 5);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 6);
 }
 TEST(Approval, FailedMigrationLeavesOriginalDatabaseIntact) {
     Temporary temp;
@@ -782,7 +783,7 @@ TEST(Approval, MigratesLargeV1WithExactSequencesAndReopens) {
     { Store migrated(temp.path()); EXPECT_EQ(migrated.get_state("baseline"), std::optional<std::string>("abc")); }
     { Store reopened(temp.path()); EXPECT_EQ(reopened.get_state("baseline"), std::optional<std::string>("abc")); }
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 5);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 6);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 20000);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events WHERE sequence!=timestamp_ms*3 OR "
                               "timestamp_ms NOT BETWEEN 1 AND 20000 OR kind!=1 OR outcome!=1 OR "
@@ -1228,6 +1229,7 @@ TEST(Budget, SettlementAuthorityMustBindIdOutcomeAndReconciliation) {
     EXPECT_EQ(service.document_balance("doc1").reserved, 1);
 }
 void downgrade_synthetic_v2(Raw& raw) {
+    raw.exec(synthetic_v5_downgrade().c_str());
     raw.exec("BEGIN; DROP TABLE dispatch_intents; DROP TABLE reservations; DROP TABLE budget_accounts; DROP TABLE budget_config;"
              "DROP INDEX audit_correlation; ALTER TABLE audit_events RENAME TO old_audit;"
              "CREATE TABLE audit_events (sequence INTEGER PRIMARY KEY,correlation TEXT NOT NULL "
@@ -1394,6 +1396,7 @@ TEST(Budget, FullValidLedgerMigratesIndexesAndValidatesAtCapacity) {
     const auto original = service.reserve(f.action, "original", policy).id;
     {
         Raw raw(f.temp.path());
+        raw.exec(synthetic_v5_downgrade().c_str());
         ASSERT_EQ(sqlite3_create_function_v2(raw.db, "test_seal", 7, SQLITE_UTF8 | SQLITE_DETERMINISTIC,
                                              nullptr, test_seal, nullptr, nullptr, nullptr), SQLITE_OK);
         raw.exec("BEGIN;"
