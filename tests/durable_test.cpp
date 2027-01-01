@@ -442,7 +442,7 @@ TEST(DurableStorage, MigratesV4WithoutReinterpretingLegacyReservation) {
     }
     Host migrated(dir.path);
     Raw raw(db(dir));
-    EXPECT_EQ(raw.number("PRAGMA user_version"), 6);
+    EXPECT_EQ(raw.number("PRAGMA user_version"), 7);
     EXPECT_EQ(raw.number("SELECT count(*) FROM dispatch_intents"), 0);
     EXPECT_EQ(migrated.budgets.document_balance("doc1").reserved, 1);
     EXPECT_EQ(migrated.store.read_audit(reservation).size(), 1U);

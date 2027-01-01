@@ -133,6 +133,12 @@ Slow progress can therefore extend an individual request beyond five seconds.
 
 ## M6B1 policy publication
 
+M6B2 review material is synthetic and process-local. The coordinator checks
+session authority, exact action and current policy within the documented
+locking boundary. A compromised trusted host or database remains outside
+this protection. Session handles are not production approval credentials.
+No writable HTTP route is exposed.
+
 Same-name legacy policies cannot be distinguished by their historical action
 hashes. Managed snapshots use a separate content-bound hash domain, preventing
 legacy approvals from crossing into managed publication. Legacy hosts must

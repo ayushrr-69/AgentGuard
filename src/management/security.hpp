@@ -35,6 +35,11 @@ public:
     bool csrf(const std::string& token, const std::string& value);
     std::optional<Issued> rotate(const std::string& token, const std::string& csrf);
     bool logout(const std::string& token, const std::string& csrf);
+    // Holds the session lock through the trusted callback. Revocation and
+    // rotation linearize before or after the callback, never during it.
+    bool with_reviewer(const std::string& token,
+        const std::function<void(const std::string& operator_id, const std::string& session_id,
+                                 const std::function<bool()>& still_valid)>&);
     std::string seal(const std::string& token, const std::string& value) const;
     std::optional<std::string> unseal(const std::string& token, const std::string& value) const;
     static bool verifier_valid(const std::string&);

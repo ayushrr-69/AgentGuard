@@ -65,6 +65,7 @@ bool valid_event(const AuditEvent& e) {
         return e.outcome == AuditOutcome::confirmed_success || e.outcome == AuditOutcome::confirmed_no_effect ||
                e.outcome == AuditOutcome::retained_uncertain;
     case AuditKind::policy_publication: return e.outcome == AuditOutcome::published;
+    case AuditKind::approval_decision: return e.outcome == AuditOutcome::approved || e.outcome == AuditOutcome::rejected;
     }
     return false;
 }
@@ -155,6 +156,7 @@ std::string_view to_string(AuditKind k) noexcept {
     case AuditKind::budget_reservation: return "BUDGET_RESERVATION";
     case AuditKind::budget_settlement: return "BUDGET_SETTLEMENT";
     case AuditKind::policy_publication: return "POLICY_PUBLICATION";
+    case AuditKind::approval_decision: return "APPROVAL_DECISION";
     }
     return "UNKNOWN";
 }
@@ -173,6 +175,8 @@ std::string_view to_string(AuditOutcome o) noexcept {
     case AuditOutcome::confirmed_no_effect: return "CONFIRMED_NO_EFFECT";
     case AuditOutcome::retained_uncertain: return "RETAINED_UNCERTAIN";
     case AuditOutcome::published: return "PUBLISHED";
+    case AuditOutcome::approved: return "APPROVED";
+    case AuditOutcome::rejected: return "REJECTED";
     }
     return "UNKNOWN";
 }
@@ -220,13 +224,13 @@ struct Store::Impl {
         constexpr std::array<std::pair<const char*, const char*>, 3> expected{{
             {"state_records", state_sql}, {"audit_events", audit_sql}, {"audit_correlation", index_sql}}};
         if (scalar("SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") !=
-            (version == 1 ? 3 : version == 2 ? 6 : version == 3 ? 9 : version == 4 ? 11 : version == 5 ? 13 : 18))
+            (version == 1 ? 3 : version == 2 ? 6 : version == 3 ? 9 : version == 4 ? 11 : version == 5 ? 13 : version == 6 ? 18 : 19))
             throw Error(ErrorCode::unsupported_schema);
         for (const auto& [name, sql] : expected) {
             auto s = statement("SELECT sql FROM sqlite_schema WHERE name=?1");
             s.text(1, name);
             const auto* wanted = version >= 2 && std::string_view(name) == "audit_events"
-                ? (version == 2 ? audit_v2_sql : version >= 6 ? audit_v6_sql : audit_v3_sql) : sql;
+                ? (version == 2 ? audit_v2_sql : version >= 7 ? audit_v7_sql : version == 6 ? audit_v6_sql : audit_v3_sql) : sql;
             if (!s.row() || s.text_value(0, 4096) != wanted) throw Error(ErrorCode::unsupported_schema);
             s.done();
         }
@@ -285,6 +289,11 @@ struct Store::Impl {
                 s.done();
             }
         }
+        if (version >= 7) {
+            auto s = statement("SELECT sql FROM sqlite_schema WHERE name='approval_authority_modes'");
+            if (!s.row() || s.text_value(0, 4096) != approval_modes_sql) throw Error(ErrorCode::unsupported_schema);
+            s.done();
+        }
     }
     void migrate_audit(const char* new_sql, int source_version) {
         exec("DROP INDEX audit_correlation");
@@ -304,8 +313,8 @@ struct Store::Impl {
                     const auto correlation = rows.text_value(1, 32);
                     const auto kind = rows.number(2), outcome = rows.number(3), timestamp = rows.number(4);
                     if (sequence <= 0 || (last && sequence <= *last) ||
-                        kind < 1 || kind > (source_version == 1 ? 3 : source_version == 2 ? 4 : 6) ||
-                        outcome < 1 || outcome > (source_version == 1 ? 7 : source_version == 2 ? 8 : 12) ||
+                        kind < 1 || kind > (source_version == 1 ? 3 : source_version == 2 ? 4 : source_version == 6 ? 7 : 6) ||
+                        outcome < 1 || outcome > (source_version == 1 ? 7 : source_version == 2 ? 8 : source_version == 6 ? 13 : 12) ||
                         !valid_event({correlation, static_cast<AuditKind>(kind),
                                       static_cast<AuditOutcome>(outcome), timestamp}))
                         throw Error(ErrorCode::constraint, SQLITE_CONSTRAINT);
@@ -355,6 +364,7 @@ struct Store::Impl {
         try {
             const auto app = scalar("PRAGMA application_id");
             auto version = scalar("PRAGMA user_version");
+            const bool legacy_before_managed = version <= 5;
             if (app == 0 && version == 0 &&
                 scalar("SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") == 0) {
                 exec(state_sql);
@@ -408,6 +418,35 @@ struct Store::Impl {
                 exec(immutable_delete_sql);
                 exec(immutable_insert_sql);
                 exec("PRAGMA user_version=6");
+                version = 6;
+            }
+            if (version == 6) {
+                verify_schema(6);
+                migrate_audit(audit_v7_sql, 6);
+                exec(approval_modes_sql);
+                // Schemas through v5 predate managed policy snapshots.
+                // v6 records are ambiguous and deliberately remain unmarked.
+                if (legacy_before_managed) {
+                    if (scalar("SELECT count(*) FROM approvals") > 10000) throw Error(ErrorCode::operation_limit);
+                    std::string after;
+                    for (;;) {
+                        std::string last;
+                        {
+                            auto rows = statement("SELECT id FROM approvals WHERE id>?1 ORDER BY id LIMIT 256");
+                            rows.text(1, after);
+                            while (rows.row()) {
+                                last = rows.text_value(0, 32);
+                                if (!valid_correlation(last)) throw Error(ErrorCode::constraint, SQLITE_CONSTRAINT);
+                            }
+                        }
+                        if (last.empty()) break;
+                        auto copy = statement("INSERT INTO approval_authority_modes SELECT id,1,'' FROM approvals "
+                                              "WHERE id>?1 AND id<=?2");
+                        copy.text(1, after); copy.text(2, last); copy.done();
+                        after = std::move(last);
+                    }
+                }
+                exec("PRAGMA user_version=7");
             }
             verify_schema(schema_version);
             exec("COMMIT");
@@ -570,7 +609,7 @@ AuditPage Store::read_audit_page(std::string_view correlation, std::size_t limit
         const auto sequence = s.number(0);
         const auto kind = s.number(2);
         const auto outcome = s.number(3);
-        if (sequence <= previous || kind < 1 || kind > 7 || outcome < 1 || outcome > 13)
+        if (sequence <= previous || kind < 1 || kind > 8 || outcome < 1 || outcome > 15)
             throw Error(ErrorCode::storage_failure, SQLITE_CORRUPT);
         AuditEvent event{s.text_value(1, 32), static_cast<AuditKind>(kind),
                          static_cast<AuditOutcome>(outcome), s.number(4)};
@@ -814,6 +853,11 @@ std::string Service::request_impl(const Action& action, std::string_view request
         s.text(1, id); s.text(2, action.principal.issuer); s.text(3, action.principal.subject);
         s.text(4, request_id); s.blob(5, hash); s.integer(6, now + ttl_ms); s.done();
     }
+    {
+        auto s = db.statement("INSERT INTO approval_authority_modes VALUES(?1,?2,?3)");
+        s.text(1, id); s.integer(2, snapshot.managed_digest().empty() ? 1 : 2);
+        s.text(3, snapshot.managed_digest()); s.done();
+    }
     if (audited) admission_audit(tx, db, id, storage::AuditOutcome::approval_required, now);
     tx.commit();
     return id;
@@ -854,6 +898,13 @@ void Service::decide(std::string_view approval_id, bool approve, std::string_vie
     auto tx = store_.begin();
     auto& db = *tx.scope_->impl;
     const auto record = read_record(db, approval_id);
+    {
+        auto mode = db.statement("SELECT mode,policy_digest FROM approval_authority_modes WHERE approval_id=?1");
+        mode.text(1, approval_id);
+        if (!mode.row() || mode.number(0) != 1 || !mode.text_value(1, 64).empty())
+            throw Error(Code::unauthorized_approver);
+        mode.done();
+    }
     if (*approver == record.principal) throw Error(Code::self_approval);
     validate_binding(db, record);
     if (record.state != State::pending && record.state != State::approved) throw Error(Code::invalid_transition);
@@ -901,6 +952,54 @@ void Service::consume(std::string_view approval_id, std::string_view request_id,
     set_state(db, approval_id, State::consumed);
     tx.append_audit({std::string(approval_id), storage::AuditKind::approval_claim, storage::AuditOutcome::claimed, now});
     tx.commit();
+}
+ReviewBinding Service::review_bound(std::string_view id, const Action& action,
+    const policy::PolicySnapshot& snapshot, const policy::Principal& reviewer, std::optional<bool> decision,
+    std::int64_t deadline_ms, const std::function<bool()>& session_valid, std::string_view expected_digest) {
+    if (snapshot.managed_digest().size() != 64 || !principal_part(reviewer.issuer) ||
+        !principal_part(reviewer.subject)) throw Error(Code::binding_mismatch);
+    const auto hash = digest(action, snapshot);
+    require_policy(action, snapshot);
+    auto tx = store_.begin();
+    auto& db = *tx.scope_->impl;
+    const auto record = read_record(db, id);
+    validate_binding(db, record);
+    if (record.principal == reviewer) throw Error(Code::self_approval);
+    if (record.principal != action.principal || record.hash != hash) throw Error(Code::binding_mismatch);
+    {
+        auto mode = db.statement("SELECT mode,policy_digest FROM approval_authority_modes WHERE approval_id=?1");
+        mode.text(1, id);
+        if (!mode.row() || mode.number(0) != 2 || mode.text_value(1, 64) != snapshot.managed_digest())
+            throw Error(Code::binding_mismatch);
+        mode.done();
+    }
+    {
+        auto head = db.statement("SELECT v.version,lower(hex(v.digest)) FROM policy_head h "
+                                 "JOIN policy_versions v ON v.version=h.version WHERE h.singleton=1");
+        if (!head.row() || head.text_value(0, 128) != snapshot.version() ||
+            head.text_value(1, 64) != snapshot.managed_digest()) throw Error(Code::binding_mismatch);
+        head.done();
+    }
+    if (record.state == State::expired) throw Error(Code::expired);
+    if (record.state != State::pending) throw Error(Code::invalid_transition);
+    std::int64_t now = 0;
+    if (expire_if_due(db, id, record, clock_, now)) {
+        tx.commit();
+        throw Error(Code::expired);
+    }
+    if (now >= deadline_ms) throw Error(Code::expired);
+    if (!session_valid()) throw Error(Code::unauthorized_approver);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string hash_hex;
+    for (unsigned char b : hash) { hash_hex += hex[b >> 4]; hash_hex += hex[b & 15]; }
+    if (!expected_digest.empty() && expected_digest != hash_hex) throw Error(Code::binding_mismatch);
+    if (decision) {
+        set_state(db, id, *decision ? State::approved : State::rejected, reviewer);
+        tx.append_audit({std::string(id), storage::AuditKind::approval_decision,
+                         *decision ? storage::AuditOutcome::approved : storage::AuditOutcome::rejected, now});
+    }
+    tx.commit();
+    return {record.request_id, std::move(hash_hex), record.expires};
 }
 } // namespace agentguard::approval
 

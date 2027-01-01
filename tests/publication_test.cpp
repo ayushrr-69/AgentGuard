@@ -213,7 +213,7 @@ TEST(Publication, MigrationFailurePreservesV5AndSuccessfulMigrationPreservesStat
     { storage::Store store(f.path); EXPECT_EQ(store.get_state("sentinel"), std::optional<std::string>("value"));
       auto records = store.read_audit("00112233445566778899aabbccddeeff");
       ASSERT_EQ(records.size(), 1U); EXPECT_EQ(records[0].sequence, 1); }
-    Raw raw(f.path); EXPECT_EQ(raw.number("PRAGMA user_version"), 6);
+    Raw raw(f.path); EXPECT_EQ(raw.number("PRAGMA user_version"), 7);
 }
 TEST(Publication, OldApprovalCannotBindToNewPolicy) {
     struct Reviewer final : approval::ApproverAuthority {
@@ -229,7 +229,7 @@ TEST(Publication, OldApprovalCannotBindToNewPolicy) {
     approval::Action action{{"local", "agent"}, "document.read", "read",
         {{"document_id", "doc"}}, {{"document_id", "doc"}}, "v1"};
     const auto id = approvals.request(action, "request", old.snapshot(), 1000);
-    approvals.decide(id, true, id);
+    EXPECT_THROW(approvals.decide(id, true, id), approval::Error); // Managed decisions require review authority.
     auto next = service.publish(policy_json("v2", "require_approval"), "v1", "synthetic-publisher");
     EXPECT_THROW(approvals.consume(id, "request", action, next.snapshot()), approval::Error);
     action.policy_version = "v2";
@@ -294,11 +294,8 @@ TEST(Publication, LegacyApprovalCannotCrossIntoSameNamedManagedPolicy) {
     EXPECT_EQ(synthetic::content(dir.path, "doc2"), "original doc2");
     auto fresh = managed.handle(host.credential, synthetic::request("document.write", "doc2", "fresh", "changed"));
     ASSERT_EQ(fresh.outcome, gateway::Outcome::approval_required);
-    host.approvals.decide(fresh.approval_reference, true, "approve-" + fresh.approval_reference);
-    const auto request = synthetic::request("document.write", "doc2", "fresh", "changed", fresh.approval_reference);
-    EXPECT_EQ(managed.handle(host.credential, request).outcome, gateway::Outcome::execution_succeeded);
-    EXPECT_NE(managed.handle(host.credential, request).outcome, gateway::Outcome::execution_succeeded);
-    EXPECT_EQ(host.executor->calls, 1U);
+    EXPECT_THROW(host.approvals.decide(fresh.approval_reference, true, "approve-" + fresh.approval_reference), approval::Error);
+    EXPECT_EQ(host.executor->calls, 0U);
 }
 TEST(Publication, AcknowledgementBindsFreshIncarnationAndAllFields) {
     struct Bound final : publication::ActivationAuthority {

@@ -156,3 +156,10 @@ it. M4C records proposal accuracy, adapter validation, policy decisions and
 executor effects separately. A denial only exercises a scenario when the
 actual proposal matches its intended action. See the
 [demonstration guide](m4c-demonstration.md) for the complete run and commands.
+## M6B2 synthetic approval demonstration
+
+Build `review_demo` in the existing management-enabled Linux build and run it
+from the build directory. The [review contract](m6b2-human-approval.md)
+explains the session, action binding and transaction boundaries. The demo
+checks real synthetic file effects and audit records. A reviewer decision
+alone never dispatches a tool.

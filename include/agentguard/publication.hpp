@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <functional>
 
 namespace agentguard::publication {
 inline constexpr std::size_t max_bytes = 65536;
@@ -93,6 +94,8 @@ public:
     [[nodiscard]] ActivationState state() const;
     [[nodiscard]] std::optional<policy::PolicySnapshot> acquire() const;
     [[nodiscard]] bool permits(const policy::PolicySnapshot&) const override;
+    // Trusted management operation. Suspension waits for the callback to finish.
+    [[nodiscard]] bool with_current(const std::function<void(const policy::PolicySnapshot&)>&) const;
     [[nodiscard]] bool accepts_approval_version(std::string_view version) const;
 private:
     struct Impl;

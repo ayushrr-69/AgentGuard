@@ -78,6 +78,10 @@ does not activate a running gateway. See the
 
 ## M6B2 — Authenticated human approval authority
 
+The [review coordinator](m6b2-human-approval.md) implements the synthetic
+trusted-session and durable decision foundation for review. HTTP and browser
+controls remain reserved for M6B3.
+
 Integrate a separately authenticated reviewer with exact action binding,
 expiry, self-approval prevention and durable decision evidence. Review
 authority must remain distinct from agent and publisher authority.

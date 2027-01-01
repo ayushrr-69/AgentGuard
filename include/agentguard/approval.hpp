@@ -4,6 +4,7 @@
 #include "agentguard/storage.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+namespace agentguard::review { class Service; }
 namespace agentguard::approval {
 
 inline constexpr std::int64_t max_ttl_ms = 86400000;
@@ -42,6 +44,10 @@ struct Action {
     std::vector<policy::Resource> resources;
     std::vector<std::pair<std::string, std::string>> arguments;
     std::string policy_version;
+};
+struct ReviewBinding {
+    std::string request_id, action_digest;
+    std::int64_t expires_ms;
 };
 
 class Clock {
@@ -77,6 +83,13 @@ public:
                  const Action&, const policy::PolicySnapshot&);
 private:
     friend class agentguard::durable::Journal;
+    friend class agentguard::review::Service;
+    // Only the authenticated review coordinator can call this. A decision
+    // revalidates all bindings inside the same transaction as the audit.
+    [[nodiscard]] ReviewBinding review_bound(std::string_view approval_id, const Action&,
+        const policy::PolicySnapshot&, const policy::Principal& reviewer, std::optional<bool> decision,
+        std::int64_t deadline_ms, const std::function<bool()>& session_valid,
+        std::string_view expected_digest = {});
     [[nodiscard]] std::string request_impl(const Action&, std::string_view,
         const policy::PolicySnapshot&, std::int64_t, bool);
     [[nodiscard]] std::string request_or_get_impl(const Action&, std::string_view,

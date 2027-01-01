@@ -760,7 +760,7 @@ TEST(Approval, MigratesV1WithoutLosingStateOrAudit) {
     Store reopened(temp.path());
     EXPECT_EQ(reopened.read_audit(correlation).size(), 1U);
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 6);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 7);
 }
 TEST(Approval, FailedMigrationLeavesOriginalDatabaseIntact) {
     Temporary temp;
@@ -783,7 +783,7 @@ TEST(Approval, MigratesLargeV1WithExactSequencesAndReopens) {
     { Store migrated(temp.path()); EXPECT_EQ(migrated.get_state("baseline"), std::optional<std::string>("abc")); }
     { Store reopened(temp.path()); EXPECT_EQ(reopened.get_state("baseline"), std::optional<std::string>("abc")); }
     Raw raw(temp.path());
-    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 6);
+    EXPECT_EQ(raw_scalar(raw, "PRAGMA user_version"), 7);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events"), 20000);
     EXPECT_EQ(raw_scalar(raw, "SELECT count(*) FROM audit_events WHERE sequence!=timestamp_ms*3 OR "
                               "timestamp_ms NOT BETWEEN 1 AND 20000 OR kind!=1 OR outcome!=1 OR "

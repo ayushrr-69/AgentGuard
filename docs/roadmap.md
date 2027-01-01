@@ -50,3 +50,9 @@ Independent review approved [c8d903a](https://github.com/ayushrr-69/AgentGuard/c
 after [ordinary CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/52455197724)
 passed 244/244 in all three profiles. The historical and refreshed SDK
 evidence remain separate. M5C covers integrated deployment isolation.
+## M6B approval foundation
+
+M6B1 is independently approved at
+[`c306ca8`](https://github.com/ayushrr-69/AgentGuard/commit/c306ca8c50b642de1f99f3ddd38e82f558cfda5b).
+M6B2 implements the synthetic [authenticated review contract](m6b2-human-approval.md)
+for independent review. M6B3 and M6C remain unstarted.

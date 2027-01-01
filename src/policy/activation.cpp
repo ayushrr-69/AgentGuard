@@ -88,6 +88,12 @@ bool Activation::permits(const policy::PolicySnapshot& snapshot) const {
     return impl_->state == ActivationState::acknowledged &&
            impl_->candidate->snapshot().same_instance(snapshot);
 }
+bool Activation::with_current(const std::function<void(const policy::PolicySnapshot&)>& fn) const {
+    std::lock_guard lock(impl_->mutex);
+    if (impl_->state != ActivationState::acknowledged || !impl_->candidate) return false;
+    fn(impl_->candidate->snapshot());
+    return true;
+}
 bool Activation::accepts_approval_version(std::string_view version) const {
     const auto active = acquire();
     return active && active->version() == version;

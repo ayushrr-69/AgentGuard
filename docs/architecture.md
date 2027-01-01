@@ -126,6 +126,11 @@ Browser integration and management mutations remain separate work.
 
 ## M6B1 publication boundary
 
+M6B2 adds a separate trusted [review coordinator](m6b2-human-approval.md).
+It combines server-side operator sessions, the acknowledged policy fence and
+an atomic approval transaction. The read-only management executable does not
+link this coordinator or the gateway.
+
 Managed snapshots carry the verified canonical content digest into the
 approval and replay binding. Legacy parsed snapshots retain their separate
 version-only binding domain. The activation authority binds acknowledgements

@@ -2,7 +2,7 @@ name: AgentGuard CI
 
 on:
   push:
-    branches: [master, m6a-backend-review, m6a-dashboard-review, m6b-policy-review]
+    branches: [master, m6a-backend-review, m6a-dashboard-review, m6b-policy-review, m6b-approval-review]
   pull_request:
   workflow_dispatch:
 

@@ -17,6 +17,9 @@ struct Permissions {
     bool global_approvals = false;
     bool global_budgets = false;
     bool policy_read = false;
+    // Trusted management sessions only. Read access does not imply this grant.
+    bool approval_decide = false;
+    bool policy_publish = false;
 };
 
 enum class Availability { available, forbidden, invalid_query, unavailable, incompatible_schema };

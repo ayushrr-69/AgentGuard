@@ -108,7 +108,7 @@ std::vector<Operator> Authority::load_operators(const std::string& path) {
         Operator op{x.at("id").get<std::string>(),x.at("verifier").get<std::string>(),{}};
         if (!id_ok(op.id) || !ids.insert(op.id).second || !verifier_valid(op.verifier)) invalid();
         const auto& p = x.at("permissions");
-        if (!p.is_array() || p.size() > 4) invalid();
+        if (!p.is_array() || p.size() > 6) invalid();
         std::set<std::string> seen;
         for (const auto& entry : p) {
             auto name = entry.get<std::string>();
@@ -117,6 +117,8 @@ std::vector<Operator> Authority::load_operators(const std::string& path) {
             else if (name == "approvals.global.read") op.permissions.global_approvals = true;
             else if (name == "budgets.global.read") op.permissions.global_budgets = true;
             else if (name == "policy.read") op.permissions.policy_read = true;
+            else if (name == "approval.decide") op.permissions.approval_decide = true;
+            else if (name == "policy.publish") op.permissions.policy_publish = true;
             else invalid();
         }
         ops.push_back(std::move(op));
@@ -281,6 +283,19 @@ std::optional<Issued> Authority::rotate(const std::string& token, const std::str
     previous.csrf_digest = digest("csrf-check:"+result.csrf);
     sessions_.emplace(digest(result.token),std::move(previous));
     return result;
+}
+bool Authority::with_reviewer(const std::string& token,
+    const std::function<void(const std::string&, const std::string&, const std::function<bool()>&)>& fn) {
+    if (!token_ok(token)) return false;
+    std::lock_guard lock(mutex_);
+    const auto t = clock_(); prune(t);
+    const auto id = digest(token);
+    auto it = sessions_.find(id);
+    if (it == sessions_.end() || !it->second.permissions.approval_decide ||
+        !valid_session(it->second, t)) return false;
+    const auto still_valid = [&] { return valid_session(it->second, clock_()); };
+    fn(it->second.operator_id, id, still_valid);
+    return true;
 }
 bool Authority::logout(const std::string& token, const std::string& value) {
     if (!token_ok(token) || !token_ok(value)) return false;

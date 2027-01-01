@@ -126,9 +126,9 @@ void schema(Database& db) {
     valid(scalar(db, "PRAGMA application_id") == ddl::application_id &&
           scalar(db, "PRAGMA user_version") == ddl::schema_version);
     // Match the same exact DDL as Store, including constraints and indexes.
-    valid(scalar(db, "SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") == 18);
+    valid(scalar(db, "SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'") == 19);
     const std::pair<const char*, const char*> expected[] = {
-        {"state_records", ddl::state_sql}, {"audit_events", ddl::audit_v6_sql},
+        {"state_records", ddl::state_sql}, {"audit_events", ddl::audit_v7_sql},
         {"audit_correlation", ddl::index_sql}, {"approval_requests", ddl::requests_sql},
         {"approvals", ddl::approvals_sql}, {"approval_clock", ddl::clock_sql},
         {"budget_config", ddl::config_sql}, {"budget_accounts", ddl::accounts_sql},
@@ -137,7 +137,7 @@ void schema(Database& db) {
         {"unresolved_intents", ddl::intent_index_sql}, {"policy_versions", ddl::versions_sql},
         {"policy_head", ddl::head_sql}, {"policy_versions_no_update", ddl::immutable_update_sql},
         {"policy_versions_no_delete", ddl::immutable_delete_sql},
-        {"policy_versions_no_replace", ddl::immutable_insert_sql}
+        {"policy_versions_no_replace", ddl::immutable_insert_sql}, {"approval_authority_modes", ddl::approval_modes_sql}
     };
     for (const auto& [name, sql] : expected) {
         Statement s(db, "SELECT sql FROM sqlite_schema WHERE name=?1");
@@ -153,7 +153,8 @@ void audit_schema(Database& db) {
 bool event_valid(std::int64_t k, std::int64_t o) {
     return (k == 1 && o >= 1 && o <= 3) || (k == 2 && o == 4) ||
            (k == 3 && o >= 5 && o <= 7) || (k == 4 && o == 8) ||
-           (k == 5 && o == 9) || (k == 6 && o >= 10 && o <= 12) || (k == 7 && o == 13);
+           (k == 5 && o == 9) || (k == 6 && o >= 10 && o <= 12) || (k == 7 && o == 13) ||
+           (k == 8 && (o == 14 || o == 15));
 }
 bool hex_id(std::string_view s) {
     return s.size() == 32 && std::all_of(s.begin(), s.end(), [](char c) {

@@ -57,3 +57,10 @@ The standalone [M3C budget contract](m3-budgets.md) accepts document actions,
 a principal-scoped request ID and a trusted policy snapshot. Its reservation
 reference is not an execution credential. Settlement requires an authorized
 outcome proof bound to the reservation and outcome.
+## Authenticated approval review
+
+The trusted [M6B2 coordinator](m6b2-human-approval.md) accepts an authenticated
+server session and a scoped, single-attempt review handle. It verifies the
+exact managed-policy action binding and commits the decision with typed audit
+evidence. The handle confers no execution permission. An agent must submit
+the matching request through the durable gateway after approval.

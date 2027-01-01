@@ -3,7 +3,7 @@
 // Shared exact SQLite DDL for the durable storage contract.
 namespace agentguard::storage::schema {
 inline constexpr int application_id = 0x41474744;
-inline constexpr int schema_version = 6;
+inline constexpr int schema_version = 7;
 inline constexpr char state_sql[] =
     "CREATE TABLE state_records (key TEXT PRIMARY KEY NOT NULL CHECK(length(key) BETWEEN 1 AND 64),"
     "value BLOB NOT NULL CHECK(length(value)<=1024)) STRICT";
@@ -75,6 +75,18 @@ inline constexpr char audit_v6_sql[] =
     "CHECK((kind=1 AND outcome IN (1,2,3)) OR (kind=2 AND outcome=4) OR "
     "(kind=3 AND outcome IN (5,6,7)) OR (kind=4 AND outcome=8) OR "
     "(kind=5 AND outcome=9) OR (kind=6 AND outcome IN (10,11,12)) OR (kind=7 AND outcome=13))) STRICT";
+inline constexpr char approval_modes_sql[] =
+    "CREATE TABLE approval_authority_modes (approval_id TEXT PRIMARY KEY NOT NULL CHECK(length(approval_id)=32),"
+    "mode INTEGER NOT NULL CHECK(mode IN (1,2)),policy_digest TEXT NOT NULL "
+    "CHECK((mode=1 AND policy_digest='') OR (mode=2 AND length(policy_digest)=64 AND policy_digest NOT GLOB '*[^0-9a-f]*'))) STRICT";
+inline constexpr char audit_v7_sql[] =
+    "CREATE TABLE audit_events (sequence INTEGER PRIMARY KEY,correlation TEXT NOT NULL "
+    "CHECK(length(correlation)=32 AND correlation NOT GLOB '*[^0-9a-f]*'),"
+    "kind INTEGER NOT NULL,outcome INTEGER NOT NULL,timestamp_ms INTEGER NOT NULL CHECK(timestamp_ms>0),"
+    "CHECK((kind=1 AND outcome IN (1,2,3)) OR (kind=2 AND outcome=4) OR "
+    "(kind=3 AND outcome IN (5,6,7)) OR (kind=4 AND outcome=8) OR "
+    "(kind=5 AND outcome=9) OR (kind=6 AND outcome IN (10,11,12)) OR "
+    "(kind=7 AND outcome=13) OR (kind=8 AND outcome IN (14,15)))) STRICT";
 inline constexpr char versions_sql[] =
     "CREATE TABLE policy_versions (version TEXT PRIMARY KEY NOT NULL CHECK(length(version) BETWEEN 1 AND 128),"
     "digest BLOB NOT NULL CHECK(length(digest)=32),"

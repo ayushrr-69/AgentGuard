@@ -110,10 +110,10 @@ TEST(ManagementRead, ReadsDoNotModifyDatabaseOrExposePayloads) {
 }
 TEST(ManagementRead, RejectsIncompatibleSchemaAndMalformedRows) {
     Fixture f; f.initialize();
-    f.sql("PRAGMA user_version=7");
+    f.sql("PRAGMA user_version=99");
     Reader r(f.path);
     EXPECT_EQ(r.audit(all).availability, Availability::incompatible_schema);
-    f.sql("PRAGMA user_version=6; PRAGMA ignore_check_constraints=ON;"
+    f.sql("PRAGMA user_version=7; PRAGMA ignore_check_constraints=ON;"
           "INSERT INTO audit_events VALUES(1,'invalid',1,1,123)");
     EXPECT_EQ(r.audit(all).availability, Availability::incompatible_schema);
 }

@@ -579,3 +579,21 @@ The first frontend command used an incorrect runtime path and exited 1
 before running checks. An earlier verification run was interrupted to include
 the final concurrent-staging assertion. Its completed Debug suite passed.
 No failed test was retried as a substitute for a result.
+## M6B2 verification
+
+The [review contract](m6b2-human-approval.md) maps acceptance requirements to
+tests. Final native WSL configure, build and CTest commands exited 0.
+Debug passed 317/317 in 291.85s, ASan/UBSan passed 317/317 in 383.59s,
+and TSan passed 317/317 in 458.51s using process-local `setarch -R`.
+Frontend type checks, 17/17 tests and the production build passed.
+The synthetic demo exited 0. Incompatible sanitizer configuration exited 1
+with the expected rejection.
+
+An initial focused run exposed an audit-reader range check and legacy
+migration classification issue. The initial full Debug run was interrupted
+after fixture ownership, schema-version expectation and tampered-record
+assertion failures. Its output is retained in the native build evidence
+directory as `m6b2-investigation/first-debug-fixture-failure.log`.
+The fixture now releases its old gateway owner before replacement. The
+corrected tests validate schema v7 and the typed storage rejection.
+Historical durable-concurrency failures remain unexplained.
