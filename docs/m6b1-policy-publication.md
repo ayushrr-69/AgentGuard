@@ -1,5 +1,13 @@
 # M6B1 policy publication contract
 
+M6B1 was independently approved at
+[c306ca8](https://github.com/ayushrr-69/AgentGuard/commit/c306ca8c50b642de1f99f3ddd38e82f558cfda5b).
+The [master integration CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/53188581921)
+passed 300/300 in all three profiles. The historical concurrency failure
+remains unexplained. The held-lock test establishes fail-closed behavior.
+Activation authority remains synthetic and production live reload is disabled.
+Legacy parsed policies require immutable version names.
+
 ## Scope and authority
 
 A trusted host supplies a PublisherAuthority. Its proof must authenticate a
