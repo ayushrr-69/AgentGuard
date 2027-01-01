@@ -2,7 +2,7 @@ name: AgentGuard CI
 
 on:
   push:
-    branches: [master, m6a-backend-review]
+    branches: [master, m6a-backend-review, m6a-dashboard-review]
   pull_request:
   workflow_dispatch:
 
@@ -40,11 +40,15 @@ jobs:
           set -euo pipefail
           prefix=$(bash scripts/prepare-management-deps.sh)
           echo "AGENTGUARD_DEPENDENCY_PREFIX=$prefix" >> "$GITHUB_ENV"
+      - name: Verify and build locked dashboard
+        shell: bash
+        run: bash scripts/ci-dashboard.sh
       - name: Configure
         run: >-
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
           -DAGENTGUARD_MANAGEMENT=ON
           -DAGENTGUARD_DEPENDENCY_PREFIX="$AGENTGUARD_DEPENDENCY_PREFIX"
+          -DAGENTGUARD_DASHBOARD_DIR="$AGENTGUARD_DASHBOARD_DIR"
           -DAGENTGUARD_ASAN_UBSAN=${{ matrix.asan }}
           -DAGENTGUARD_TSAN=${{ matrix.tsan }}
       - name: Build
@@ -59,6 +63,8 @@ jobs:
           fi
           "${prefix[@]}" ctest --test-dir build -N -R '^FilesystemTest\.' | grep -E 'Total Tests: [1-9][0-9]*'
           "${prefix[@]}" ctest --test-dir build -N -R '^Storage\.' | grep -E 'Total Tests: [1-9][0-9]*'
+          "${prefix[@]}" ctest --test-dir build -N -R '^ManagementDashboard\.EmbeddedAssets$' | grep -F 'Total Tests: 1'
+          "${prefix[@]}" ctest --test-dir build -N -R '^ManagementDashboard\.AssetValidation$' | grep -F 'Total Tests: 1'
       - name: Verify incompatible sanitizers are rejected
         if: matrix.asan == 'OFF' && matrix.tsan == 'OFF'
         shell: bash

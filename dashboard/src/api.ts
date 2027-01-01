@@ -127,8 +127,10 @@ export function errorLabel(e: unknown): string {
   if (e.status === 429) return "Request limit reached. Wait a moment before trying again.";
   if (e.status === 403) return e.code === "csrf_failed" ? "Security check failed. Restore your session and try again." : "You do not have permission for this view.";
   if (e.status === 401) return e.code === "login_failed" ? "Operator ID or password was not accepted." : "Your session has expired or is no longer valid.";
-  if (e.status === 503) return "This data source is unavailable.";
+  if (e.status === 503) return e.observation?.availability === "incompatible_schema" ?
+    "This data source has an incompatible schema." : "This data source is unavailable.";
   if (e.status === 400) return "The request was not accepted.";
+  if (e.code === "invalid_response") return "The service returned a malformed response.";
   if (e.code === "network_error" || e.code === "request_cancelled") return "The service could not be reached in time.";
   return "The service returned an unexpected response.";
 }

@@ -31,6 +31,17 @@ deterministic frontend tests and the Vite production build exited 0.
 The synthetic HTTPS smoke test verified login, restoration, rotation,
 ledger reads and logout. No browser binary was installed or run.
 
+### Focused dashboard corrections
+
+The [dashboard guide](m6a-dashboard.md#focused-correction-verification) records
+the session generation, bounded audit history, freshness clock and hosted
+dashboard build gates. The final native dashboard builds passed 281/281
+CTest entries in Debug, ASan/UBSan and TSan. The deterministic frontend suite
+passed 16/16. Both TypeScript checks and the Vite build passed. The HTTPS smoke
+and the private browser fixture cleanup and ledger hash check passed.
+Playwright discovered seven mock tests and three HTTPS integration tests.
+Browser execution remains subject to separate authorization.
+
 ## M3D acceptance traceability
 
 | Requirement | Evidence |

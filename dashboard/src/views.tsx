@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Access, Approvals, AuditPage, Budgets, Data, Observation, Overview, Policy, View } from "./api.ts";
 
 export const sections: { id: View; label: string; permission?: keyof Access }[] = [
@@ -32,7 +32,15 @@ export function freshness(o: Observation, now = Date.now()): string {
   if (o.observed_ms > now + 60000) return "Clock differs";
   return now - o.observed_ms > 300000 ? "Stale observation" : "Observed";
 }
-function Observed({ value }: { value: Observation }) {
+// Local clock only. No network request is made as observations age.
+export function useObservationClock() {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(x => x + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+}
+export function Observed({ value }: { value: Observation }) {
   return <p className="observed">{freshness(value)} · {stamp(value.observed_ms)}</p>;
 }
 export function Notice({ title, children, tone = "neutral" }: { title: string; children?: ReactNode; tone?: "neutral" | "error" }) {
@@ -49,7 +57,8 @@ function Metric({ label, value, detail, observation }: { label: string; value: R
   return <article className="metric"><div className="eyebrow">{label}</div><div className="metric-value">{value}</div>
     <p>{detail}</p>{observation && <Observed value={observation}/>}</article>;
 }
-const status = (v: string) => v === "available" ? "Available" : "Unavailable";
+const status = (v: string) => v === "available" ? "Available" :
+  v === "incompatible_schema" ? "Incompatible schema" : v === "forbidden" ? "Forbidden" : "Unavailable";
 export function DataView({ view, data }: { view: View; data: Data }) {
   if (view === "overview") {
     const d = data as Overview;

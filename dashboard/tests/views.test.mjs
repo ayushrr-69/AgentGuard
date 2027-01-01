@@ -37,3 +37,11 @@ test("budget calculations use observed values and display truncation", () => {
   assert.match(html, /<td>5<\/td>/);
   assert.match(html, /List truncated/);
 });
+
+test("incompatible observations keep their timestamp and age", () => {
+  const html = render("overview", { gateway: "unavailable", model: "unavailable",
+    policy: { availability: "incompatible_schema", observed_ms: 1000 } });
+  assert.match(html, /Incompatible schema/);
+  assert.match(html, /Stale observation/);
+  assert.equal(freshness({ availability: "unavailable", observed_ms: 1000 }, 301001), "Stale observation");
+});

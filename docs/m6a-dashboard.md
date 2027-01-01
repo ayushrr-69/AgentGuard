@@ -119,3 +119,86 @@ host-wide cookie exposure assumptions, production enrollment and cross-UID
 management deployment remain open. The historical intermittent durable
 concurrency failure remains unexplained. There is no policy publishing,
 approval decision or model execution UI.
+
+## Focused correction verification
+
+Ordinary CI builds the locked dashboard on disposable runners for each
+sanitizer profile. The reviewed Node archive and both manifests are
+SHA-256 pinned. npm runs in an isolated home and cache with lifecycle scripts
+disabled. Browser binaries are excluded. The workflow requires both embedded
+asset tests to be discovered before running CTest.
+
+Authentication transitions abort the previous generation before clearing the
+workspace. Late responses are ignored even if a transport ignores cancellation.
+Rotation revalidates the session and resets navigation. Logout clears rendered
+data immediately and reports an unconfirmed result if revocation cannot be
+verified. Same-origin tabs notify one another using a non-secret
+BroadcastChannel message, and a visible tab restores its session after a
+visibility change. Server authorization remains authoritative. Browser
+notifications are advisory, and a suspended tab may retain old display data
+until it resumes.
+
+Audit pages are retained in a bounded 32-page history. Back and forward use
+the original returned pages. Refresh discards the history and starts a new
+snapshot. An invalid cursor fails visibly. A local 30-second clock updates
+freshness labels without requesting additional data.
+
+## Browser authorization checkpoint
+
+Playwright 1.66.1 requests Chromium headless shell revision 1260,
+161.0.8219.4, and ffmpeg revision 1013. The official
+[Playwright browser guide](https://playwright.dev/docs/browsers) and
+[Chrome for Testing metadata](https://github.com/GoogleChromeLabs/chrome-for-testing)
+describe the sources. The Playwright dry run reports these archives
+
+- `https://cdn.playwright.dev/builds/cft/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip` — 138014538 bytes
+- `https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip` — 2302701 bytes
+
+HTTPS HEAD responses confirmed the sizes and redirects to Google storage and
+Microsoft's Playwright CDN respectively. No archive was downloaded. The
+responses expose ETags, which are not independently trusted SHA-256 values.
+No published signed checksum was established for these exact archives. A
+locally calculated hash only records the bytes received. Obtain independently
+authenticated hashes or explicitly review the upstream HTTPS provenance before
+approving installation.
+
+Windows C: reported 84053651456 free bytes at this check. The Playwright
+dependency dry run reported 29 missing packages, including fonts, X11 helpers,
+`libnss3`, `libasound2` and related libraries. This list includes optional
+desktop dependencies. A separate `ldconfig -p` check did not find
+`libnss3.so`, `libnspr4.so` or `libasound.so.2`; it found the checked
+DBus, ATK, CUPS, X11, GBM and XKB libraries. Exact headless runtime needs
+cannot be confirmed with `ldd` until the approved archive is available.
+No packages were installed.
+
+Propose a fresh private `/home/ayush/agentguard-m6a-browser-XXXXXX`
+directory using `PLAYWRIGHT_BROWSERS_PATH` for the separately authorized
+installation. Do not use `--with-deps` or modify the shared cache. After
+approval, verify archive provenance and hashes, inspect archive paths, and
+check the extracted executable with `ldd`. Stop if libraries are missing;
+system package installation requires separate authorization. Remove only the
+newly created private directory after verifying its path and ownership.
+
+The prepared mock suite includes desktop/mobile axe checks for login and every
+view. The separate integration suite launches the real HTTPS service with
+generated private operators and a synthetic ledger. Its disposable Chromium
+process accepts only the generated certificate's SPKI pin using
+`--ignore-certificate-errors-spki-list`. It keeps
+`ignoreHTTPSErrors: false`, never changes system trust, and verifies the
+ledger hash after shutdown. This is a narrow certificate exception for a
+disposable browser, not general TLS validation for production.
+
+After authorization and installation, run from the private frontend staging
+directory with the approved runtime on PATH
+
+```bash
+export PLAYWRIGHT_BROWSERS_PATH=/home/ayush/agentguard-m6a-browser-REPLACE
+export AGENTGUARD_REPO=/mnt/c/Users/Asus/OneDrive/Documents/ChatGPT/AgentGuard
+export AGENTGUARD_DASHBOARD_BUILD=/home/ayush/agentguard-build/REPLACE
+node node_modules/@playwright/test/cli.js test -c playwright.config.ts
+node node_modules/@playwright/test/cli.js test -c playwright.integration.config.mjs
+```
+
+The integration fixture uses port 18443 exclusively and checks ledger bytes
+after shutdown. Test artifacts and browser files must remain outside Git.
+The browser suites were discovered but have not been executed.

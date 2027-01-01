@@ -77,3 +77,64 @@ test("rate-limited restoration does not claim authentication", async ({ page }) 
   await expect(page.getByRole("button", { name: "Retry session restoration" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign out" })).toHaveCount(0);
 });
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`accessible views at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await mockService(page);
+    await page.goto("/");
+    await expect(page.getByLabel("Password")).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByLabel("Operator ID").fill("synthetic");
+    await page.getByLabel("Password").fill("synthetic-only");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+    for (const name of ["Overview", "Audit explorer", "Approvals", "Budgets", "Policy status"]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+      await expect(page.locator("section.content")).toHaveAttribute("aria-busy", "false");
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    }
+  });
+}
+
+test("back and forward retain the original audit snapshot until refresh", async ({ page }) => {
+  await mockService(page);
+  let calls = 0;
+  await page.route("**/api/v1/audit*", async route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    calls++;
+    await route.fulfill({ json: { ...observed, records: [{ sequence: cursor ? 2 : calls === 1 ? 1 : 99,
+      correlation, kind: "decision", outcome: "allowed", timestamp_ms: 1234 }],
+      next: cursor ? null : "aa." + "b".repeat(64) } });
+  });
+  await login(page);
+  await page.getByRole("button", { name: "Audit explorer" }).click();
+  await expect(page.getByRole("cell", { name: "1", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("cell", { name: "2", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Previous" }).click();
+  await expect(page.getByRole("cell", { name: "1", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("cell", { name: "2", exact: true })).toBeVisible();
+  expect(calls).toBe(2);
+  await page.getByRole("button", { name: "Refresh view" }).click();
+  await expect(page.getByRole("cell", { name: "99", exact: true })).toBeVisible();
+  expect(calls).toBe(3);
+});
+
+test("invalid cursor and malformed response fail visibly", async ({ page }) => {
+  await mockService(page);
+  await page.route("**/api/v1/audit*", async route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    if (cursor) await route.fulfill({ status: 400, json: { error: "invalid_cursor" } });
+    else await route.fulfill({ json: { ...observed, records: [], next: "aa." + "b".repeat(64) } });
+  });
+  await login(page);
+  await page.getByRole("button", { name: "Audit explorer" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByRole("alert")).toContainText("not accepted");
+  await page.route("**/api/v1/budgets", route => route.fulfill({ json: { broken: true } }));
+  await page.getByRole("button", { name: "Budgets" }).click();
+  await expect(page.getByRole("alert")).toContainText("malformed");
+});
