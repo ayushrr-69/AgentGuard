@@ -204,3 +204,6 @@ after shutdown. Test artifacts and browser files must remain outside Git.
 This section records the initial preflight. The subsequent authorized browser
 execution, private dependencies and visual review are recorded in
 [the browser verification record](m6a-browser-preflight.md).
+
+M6A was independently approved for controlled synthetic local development.
+See the [closure record](m6a-closure.md) for the integrated commit and CI.

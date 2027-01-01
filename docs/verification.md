@@ -508,3 +508,9 @@ workaround. Incompatible sanitizer configuration was rejected with exit
 code 1. See [browser provenance and reproduction](m6a-browser-preflight.md)
 for the authenticated Ubuntu package hashes, scoped library path, visual
 review, earlier failures and cleanup instructions.
+
+## M6A closure
+
+The approved dashboard candidate passed the
+[master CI run](https://github.com/ayushrr-69/AgentGuard/actions/runs/53133123260).
+See the [closure record](m6a-closure.md) for the review scope and limitations.
