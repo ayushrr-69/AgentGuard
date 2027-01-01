@@ -7,6 +7,12 @@ const permissions = { "audit.global.read": true, "approvals.global.read": false,
   "budgets.global.read": true, "policy.read": false };
 const obs = { availability: "available", observed_ms: 1234 };
 const correlation = "00112233445566778899aabbccddeeff";
+test("approval audit pairs decode and mismatched pairs fail closed", () => {
+  const record = { sequence: 1, correlation, kind: "APPROVAL_DECISION", outcome: "APPROVED", timestamp_ms: 1234 };
+  const page = { ...obs, records: [record, { ...record, sequence: 2, outcome: "REJECTED" }], next: null };
+  assert.equal(decodeData("audit", page).records.length, 2);
+  assert.throws(() => decodeData("audit", { ...page, records: [{ ...record, outcome: "ALLOWED" }] }), ApiError);
+});
 test("session and CSRF validation rejects incomplete authority", () => {
   assert.equal(decodeSession({ operator: "op", permissions }).permissions["audit.global.read"], true);
   assert.throws(() => decodeSession({ operator: "op", permissions: {} }), ApiError);

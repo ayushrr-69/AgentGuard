@@ -273,7 +273,7 @@ if(BUILD_TESTING)
             gtest_discover_tests(management_security_tests DISCOVERY_MODE PRE_TEST)
             add_executable(management_fixture tests/management_fixture.cpp)
             target_include_directories(management_fixture PRIVATE src/management)
-            target_link_libraries(management_fixture PRIVATE agentguard_management_security agentguard_storage)
+            target_link_libraries(management_fixture PRIVATE agentguard_review agentguard_durable agentguard_filesystem)
             agentguard_warnings(management_fixture)
             add_executable(management_test_server src/management/server.cpp)
             target_compile_definitions(management_test_server PRIVATE AGENTGUARD_TEST_PORT)
@@ -295,7 +295,7 @@ if(BUILD_TESTING)
                 COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_boundary_test.py
                     ${CMAKE_NM} $<TARGET_FILE:agentguard_management>)
             foreach(case IN ITEMS permissions_low permissions_midlow permissions_midhigh permissions_high
-                    auth_boundary cursor rate_and_capacity tls_and_framing slow_clients_and_shutdown
+                    auth_boundary cursor approval_decision_audit rate_and_capacity tls_and_framing slow_clients_and_shutdown
                     restore_and_typed_errors quota_and_logout unavailable_classification complete_framing
                     queue_overflow_and_recovery idle_handshake_header_body_and_shutdown)
                 add_test(NAME ManagementHTTPS.${case}

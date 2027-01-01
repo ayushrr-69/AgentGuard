@@ -49,6 +49,27 @@ enum class AuditOutcome : int {
 };
 [[nodiscard]] std::string_view to_string(AuditKind) noexcept;
 [[nodiscard]] std::string_view to_string(AuditOutcome) noexcept;
+// Shared wire names and valid persisted pairs. Header-only so read-only consumers
+// need not link the writable storage implementation.
+[[nodiscard]] constexpr std::string_view audit_name(AuditKind k) noexcept {
+    constexpr std::string_view names[] = {"DECISION","DISPATCH_INTENT","EXECUTION_RESULT",
+        "APPROVAL_CLAIM","BUDGET_RESERVATION","BUDGET_SETTLEMENT","POLICY_PUBLICATION","APPROVAL_DECISION"};
+    const auto n = static_cast<int>(k);
+    return n >= 1 && n <= 8 ? names[n-1] : "UNKNOWN";
+}
+[[nodiscard]] constexpr std::string_view audit_name(AuditOutcome o) noexcept {
+    constexpr std::string_view names[] = {"ALLOWED","DENIED","APPROVAL_REQUIRED","PENDING",
+        "SUCCEEDED","FAILED_NO_EFFECT","UNCERTAIN","CLAIMED","RESERVED","CONFIRMED_SUCCESS",
+        "CONFIRMED_NO_EFFECT","RETAINED_UNCERTAIN","PUBLISHED","APPROVED","REJECTED"};
+    const auto n = static_cast<int>(o);
+    return n >= 1 && n <= 15 ? names[n-1] : "UNKNOWN";
+}
+[[nodiscard]] constexpr bool valid_audit_pair(std::int64_t k, std::int64_t o) noexcept {
+    return (k == 1 && o >= 1 && o <= 3) || (k == 2 && o == 4) ||
+           (k == 3 && o >= 5 && o <= 7) || (k == 4 && o == 8) ||
+           (k == 5 && o == 9) || (k == 6 && o >= 10 && o <= 12) || (k == 7 && o == 13) ||
+           (k == 8 && (o == 14 || o == 15));
+}
 
 // Correlation is an opaque, non-secret 32-character lowercase hex identifier.
 // The API has no free-text message, credential or document payload field.

@@ -162,3 +162,12 @@ integration must coordinate all admissions and approval claims across
 gateways before enabling publication in a deployment. In-flight snapshots
 remain immutable. Uncertain commits and acknowledgements require trusted
 reconciliation without automatic retries.
+
+M6B2 review handles bind the authenticated session, inspected request identity,
+principal, action, expiry, decision and acknowledged activation generation.
+The final session check occurs inside the durable transaction while the
+session and activation fences are held. A concurrent revocation or suspension
+that wins the fence prevents authorization. An already authorized transaction
+may finish before the change takes effect. The private database and trusted
+host remain security preconditions. Coordinated unrestricted database writes
+are outside this boundary. Writable management HTTP routes remain disabled.

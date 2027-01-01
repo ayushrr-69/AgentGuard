@@ -13,6 +13,14 @@ after(async () => { await server.close(); await rm(cache, { recursive: true, for
 const { DataView, Notice, freshness } = await server.ssrLoadModule("/src/views.tsx");
 const render = (view, data) => renderToStaticMarkup(createElement(DataView, { view, data }));
 const obs = { availability: "available", observed_ms: 1000 };
+test("approval decision outcomes are displayed", () => {
+  const record = { sequence: 1, correlation: "00112233445566778899aabbccddeeff",
+    kind: "APPROVAL_DECISION", outcome: "APPROVED", timestamp_ms: 1234 };
+  const html = render("audit", { ...obs, records: [record, { ...record, sequence: 2, outcome: "REJECTED" }], next: null });
+  assert.match(html, /APPROVAL_DECISION/);
+  assert.match(html, /APPROVED/);
+  assert.match(html, /REJECTED/);
+});
 test("untrusted values are rendered as text", () => {
   const html = render("approvals", { ...obs, truncated: true, items: [{
     issuer: "<script>alert(1)</script>", subject: "<img src=x>", request_id: "r", expires_ms: 1234, state: "persisted_pending"

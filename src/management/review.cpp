@@ -39,29 +39,33 @@ struct Service::Impl {
     publication::Activation& activation;
     approval::Service& approvals;
     const approval::Clock& clock;
+    Observer observer;
     std::mutex mutex;
     std::map<std::string, approval::Action> material;
     std::set<std::string> quarantined;
     struct Handle {
-        std::string session, approval, action_digest, policy_digest;
+        std::string session, approval, policy_digest;
+        approval::ReviewBinding inspected;
+        publication::ActivationContext activation;
         bool decision;
         std::int64_t expires;
     };
     std::map<std::string, Handle> handles;
     Impl(management::web::Authority& s, publication::Activation& a, approval::Service& p,
-         const approval::Clock& c) : sessions(s), activation(a), approvals(p), clock(c) {}
+         const approval::Clock& c, Observer o) : sessions(s), activation(a), approvals(p), clock(c),
+         observer(std::move(o)) {}
     void prune(std::int64_t now) {
         for (auto it = handles.begin(); it != handles.end();)
             if (now >= it->second.expires) it = handles.erase(it); else ++it;
     }
 };
 Service::Service(management::web::Authority& s, publication::Activation& a, approval::Service& p,
-                 const approval::Clock& c) : impl_(std::make_unique<Impl>(s, a, p, c)) {}
+                 const approval::Clock& c, Observer o) : impl_(std::make_unique<Impl>(s, a, p, c, std::move(o))) {}
 Service::~Service() = default;
 void Service::register_synthetic(std::string id, const approval::Action& action) {
     if (!id_valid(id)) reject(ErrorCode::invalid_material);
     synthetic_only(action);
-    if (!impl_->activation.with_current([&](const auto& snapshot) {
+    if (!impl_->activation.with_current([&](const auto& snapshot, const auto&) {
         std::lock_guard lock(impl_->mutex);
         if (impl_->material.contains(id) || impl_->quarantined.contains(id) ||
             impl_->material.size() + impl_->quarantined.size() >= max_material) reject(ErrorCode::capacity);
@@ -75,7 +79,7 @@ Inspection Service::inspect(const std::string& token, const std::string& id, boo
     std::optional<Inspection> result;
     const bool authenticated = impl_->sessions.with_reviewer(token, [&](const auto& operator_id, const auto& session,
                                                                       const auto& valid) {
-        if (!impl_->activation.with_current([&](const auto& snapshot) {
+        if (!impl_->activation.with_current([&](const auto& snapshot, const auto& context) {
             std::lock_guard lock(impl_->mutex);
             auto it = impl_->material.find(id);
             if (it == impl_->material.end()) reject(ErrorCode::unavailable);
@@ -87,8 +91,8 @@ Inspection Service::inspect(const std::string& token, const std::string& id, boo
             impl_->prune(now);
             if (impl_->handles.size() >= max_handles) reject(ErrorCode::capacity);
             auto handle = random_handle();
-            if (!impl_->handles.emplace(handle, Impl::Handle{session, id, bound.action_digest,
-                    std::string(snapshot.managed_digest()), decision, std::min(bound.expires_ms, now + handle_ttl_ms)}).second)
+            if (!impl_->handles.emplace(handle, Impl::Handle{session, id, std::string(snapshot.managed_digest()),
+                    bound, context, decision, std::min(bound.expires_ms, now + handle_ttl_ms)}).second)
                 reject(ErrorCode::capacity);
             result = Inspection{it->second, bound.request_id, bound.action_digest,
                                 std::string(snapshot.managed_digest()), std::move(handle), bound.expires_ms};
@@ -101,13 +105,14 @@ void Service::decide(const std::string& token, const std::string& handle, bool d
     if (handle.size() != 64) reject(ErrorCode::invalid_handle);
     const bool authenticated = impl_->sessions.with_reviewer(token, [&](const auto& operator_id, const auto& session,
                                                                       const auto& valid) {
-        if (!impl_->activation.with_current([&](const auto& snapshot) {
+        if (!impl_->activation.with_current([&](const auto& snapshot, const auto& context) {
             std::lock_guard lock(impl_->mutex);
             const auto now = impl_->clock.now_ms();
             impl_->prune(now);
             auto it = impl_->handles.find(handle);
             if (it == impl_->handles.end() || it->second.session != session || it->second.decision != decision ||
-                it->second.policy_digest != snapshot.managed_digest()) reject(ErrorCode::invalid_handle);
+                it->second.policy_digest != snapshot.managed_digest() || it->second.activation != context)
+                reject(ErrorCode::invalid_handle);
             auto bound = it->second;
             impl_->handles.erase(it); // Single attempt, including uncertain commits.
             auto material = impl_->material.find(bound.approval);
@@ -116,8 +121,11 @@ void Service::decide(const std::string& token, const std::string& handle, bool d
             impl_->quarantined.insert(bound.approval);
             auto action = std::move(material->second);
             impl_->material.erase(material);
+            if (impl_->observer) impl_->observer(Checkpoint::before_storage);
             (void)impl_->approvals.review_bound(bound.approval, action, snapshot,
-                {"operator", operator_id}, decision, bound.expires, valid, bound.action_digest);
+                {"operator", operator_id}, decision, bound.expires, valid, &bound.inspected, [&] {
+                    if (impl_->observer) impl_->observer(Checkpoint::authorized);
+                });
             impl_->quarantined.erase(bound.approval);
             for (auto h = impl_->handles.begin(); h != impl_->handles.end();)
                 if (h->second.approval == bound.approval) h = impl_->handles.erase(h); else ++h;

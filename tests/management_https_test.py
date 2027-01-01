@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 SERVER, FIXTURE = sys.argv[1:3]
-sys.argv[1:] = []
+sys.argv[1:] = sys.argv[3:]
 PASSWORD = "synthetic-test-password"
 PERMS = ["audit.global.read", "approvals.global.read", "budgets.global.read", "policy.read"]
 
@@ -28,7 +28,8 @@ class ManagementHTTPS(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
         self.db = root / "ledger.db"
-        verifier = subprocess.check_output([FIXTURE, str(self.db)], timeout=60, text=True)
+        fixture = [FIXTURE, "--review", str(self.db)] if self._testMethodName == "test_approval_decision_audit" else [FIXTURE, str(self.db)]
+        verifier = subprocess.check_output(fixture, timeout=60, text=True)
         accounts = [{"id": "op" + str(mask), "verifier": verifier,
                      "permissions": [p for i, p in enumerate(PERMS) if mask & (1 << i)]}
                     for mask in range(16)]
@@ -194,6 +195,26 @@ class ManagementHTTPS(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(last["records"]), 2)
         self.assertGreater(last["records"][0]["sequence"], data["records"][-1]["sequence"])
+
+    def test_approval_decision_audit(self):
+        _, cookie, _ = self.login(1)
+        _, forbidden, _ = self.login(2)
+        self.assertEqual(self.request("GET", "/api/v1/audit", cookie=forbidden)[0], 403)
+        records, path = [], "/api/v1/audit"
+        while path:
+            status, page, _, _ = self.request("GET", path, cookie=cookie)
+            self.assertEqual(status, 200, ("continuation: " if records else "first page: ") + page.get("error", "unexpected response"))
+            records.extend(page["records"])
+            path = "/api/v1/audit?cursor=" + quote(page["next"]) if page["next"] else None
+        decisions = [r for r in records if r["kind"] == "APPROVAL_DECISION"]
+        self.assertEqual([r["outcome"] for r in decisions], ["APPROVED", "REJECTED"])
+        self.assertGreater(records.index(decisions[1]) // 128, records.index(decisions[0]) // 128)
+        self.assertEqual(len({r["sequence"] for r in records}), len(records))
+        for decision in decisions:
+            status, page, _, _ = self.request("GET", "/api/v1/audit?correlation=" +
+                quote(decision["correlation"]), cookie=cookie)
+            self.assertEqual(status, 200)
+            self.assertIn(decision, page["records"])
 
     def test_rate_and_capacity(self):
         for _ in range(5):

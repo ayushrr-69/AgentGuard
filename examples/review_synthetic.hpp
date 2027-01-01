@@ -4,6 +4,7 @@
 #include "agentguard/review.hpp"
 #include "security.hpp"
 #include <array>
+#include <atomic>
 
 namespace synthetic::review_fixture {
 struct Publisher final : publication::PublisherAuthority {
@@ -38,13 +39,14 @@ struct Fixture {
     Gateway gateway_authority;
     publication::Service publications{host.store, host.clock, publisher};
     publication::Activation activation{{"host", "gateway"}, gateway_authority};
-    std::int64_t session_time = 1000;
+    std::atomic<std::int64_t> session_time{1000};
     std::string password_hash = verifier();
     management::web::Authority sessions{{
         {"reviewer", password_hash, {false, true, false, false, true, false}},
+        {"reviewer2", password_hash, {false, true, false, false, true, false}},
         {"reader", password_hash, {false, true, false, false, false, false}},
         {"publisher", password_hash, {false, false, false, false, false, true}}
-    }, [this] { return session_time; }};
+    }, [this] { return session_time.load(); }};
     review::Service reviews{sessions, activation, host.approvals, host.clock};
     Fixture() {
         host.stop();

@@ -148,37 +148,10 @@ std::string_view to_string(ErrorCode c) noexcept {
 Error::Error(ErrorCode code, int sqlite_code, std::int64_t lock_wait_us)
     : std::runtime_error(std::string(to_string(code))), code_(code), sqlite_code_(sqlite_code), lock_wait_us_(lock_wait_us) {}
 std::string_view to_string(AuditKind k) noexcept {
-    switch (k) {
-    case AuditKind::decision: return "DECISION";
-    case AuditKind::dispatch_intent: return "DISPATCH_INTENT";
-    case AuditKind::execution_result: return "EXECUTION_RESULT";
-    case AuditKind::approval_claim: return "APPROVAL_CLAIM";
-    case AuditKind::budget_reservation: return "BUDGET_RESERVATION";
-    case AuditKind::budget_settlement: return "BUDGET_SETTLEMENT";
-    case AuditKind::policy_publication: return "POLICY_PUBLICATION";
-    case AuditKind::approval_decision: return "APPROVAL_DECISION";
-    }
-    return "UNKNOWN";
+    return audit_name(k);
 }
 std::string_view to_string(AuditOutcome o) noexcept {
-    switch (o) {
-    case AuditOutcome::allowed: return "ALLOWED";
-    case AuditOutcome::denied: return "DENIED";
-    case AuditOutcome::approval_required: return "APPROVAL_REQUIRED";
-    case AuditOutcome::pending: return "PENDING";
-    case AuditOutcome::succeeded: return "SUCCEEDED";
-    case AuditOutcome::failed_no_effect: return "FAILED_NO_EFFECT";
-    case AuditOutcome::uncertain: return "UNCERTAIN";
-    case AuditOutcome::claimed: return "CLAIMED";
-    case AuditOutcome::reserved: return "RESERVED";
-    case AuditOutcome::confirmed_success: return "CONFIRMED_SUCCESS";
-    case AuditOutcome::confirmed_no_effect: return "CONFIRMED_NO_EFFECT";
-    case AuditOutcome::retained_uncertain: return "RETAINED_UNCERTAIN";
-    case AuditOutcome::published: return "PUBLISHED";
-    case AuditOutcome::approved: return "APPROVED";
-    case AuditOutcome::rejected: return "REJECTED";
-    }
-    return "UNKNOWN";
+    return audit_name(o);
 }
 
 struct Store::Impl {
@@ -955,7 +928,8 @@ void Service::consume(std::string_view approval_id, std::string_view request_id,
 }
 ReviewBinding Service::review_bound(std::string_view id, const Action& action,
     const policy::PolicySnapshot& snapshot, const policy::Principal& reviewer, std::optional<bool> decision,
-    std::int64_t deadline_ms, const std::function<bool()>& session_valid, std::string_view expected_digest) {
+    std::int64_t deadline_ms, const std::function<bool()>& session_valid, const ReviewBinding* expected,
+    const std::function<void()>& authorized) {
     if (snapshot.managed_digest().size() != 64 || !principal_part(reviewer.issuer) ||
         !principal_part(reviewer.subject)) throw Error(Code::binding_mismatch);
     const auto hash = digest(action, snapshot);
@@ -966,6 +940,12 @@ ReviewBinding Service::review_bound(std::string_view id, const Action& action,
     validate_binding(db, record);
     if (record.principal == reviewer) throw Error(Code::self_approval);
     if (record.principal != action.principal || record.hash != hash) throw Error(Code::binding_mismatch);
+    constexpr char hex[] = "0123456789abcdef";
+    std::string hash_hex;
+    for (unsigned char b : hash) { hash_hex += hex[b >> 4]; hash_hex += hex[b & 15]; }
+    if (expected && (expected->principal != record.principal || expected->request_id != record.request_id ||
+                     expected->action_digest != hash_hex || expected->expires_ms != record.expires))
+        throw Error(Code::binding_mismatch);
     {
         auto mode = db.statement("SELECT mode,policy_digest FROM approval_authority_modes WHERE approval_id=?1");
         mode.text(1, id);
@@ -989,17 +969,14 @@ ReviewBinding Service::review_bound(std::string_view id, const Action& action,
     }
     if (now >= deadline_ms) throw Error(Code::expired);
     if (!session_valid()) throw Error(Code::unauthorized_approver);
-    constexpr char hex[] = "0123456789abcdef";
-    std::string hash_hex;
-    for (unsigned char b : hash) { hash_hex += hex[b >> 4]; hash_hex += hex[b & 15]; }
-    if (!expected_digest.empty() && expected_digest != hash_hex) throw Error(Code::binding_mismatch);
     if (decision) {
+        if (authorized) authorized();
         set_state(db, id, *decision ? State::approved : State::rejected, reviewer);
         tx.append_audit({std::string(id), storage::AuditKind::approval_decision,
                          *decision ? storage::AuditOutcome::approved : storage::AuditOutcome::rejected, now});
     }
     tx.commit();
-    return {record.request_id, std::move(hash_hex), record.expires};
+    return {record.principal, record.request_id, std::move(hash_hex), record.expires};
 }
 } // namespace agentguard::approval
 

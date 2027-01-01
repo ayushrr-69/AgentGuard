@@ -21,11 +21,15 @@ struct Inspection {
     std::string request_id, action_digest, policy_digest, handle;
     std::int64_t expires_ms;
 };
+// Optional trusted synchronization points for deterministic synthetic tests.
+enum class Checkpoint { before_storage, authorized };
+using Observer = std::function<void(Checkpoint)>;
 // Trusted in-process coordinator. No HTTP routes or general proof minting.
 // Dependencies must outlive the service. Registration is host-only.
 class Service {
 public:
-    Service(management::web::Authority&, publication::Activation&, approval::Service&, const approval::Clock&);
+    Service(management::web::Authority&, publication::Activation&, approval::Service&, const approval::Clock&,
+            Observer observer = {});
     ~Service();
     Service(const Service&) = delete;
     Service& operator=(const Service&) = delete;

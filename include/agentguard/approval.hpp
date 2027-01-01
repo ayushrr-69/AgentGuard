@@ -46,6 +46,7 @@ struct Action {
     std::string policy_version;
 };
 struct ReviewBinding {
+    policy::Principal principal;
     std::string request_id, action_digest;
     std::int64_t expires_ms;
 };
@@ -89,7 +90,7 @@ private:
     [[nodiscard]] ReviewBinding review_bound(std::string_view approval_id, const Action&,
         const policy::PolicySnapshot&, const policy::Principal& reviewer, std::optional<bool> decision,
         std::int64_t deadline_ms, const std::function<bool()>& session_valid,
-        std::string_view expected_digest = {});
+        const ReviewBinding* expected = nullptr, const std::function<void()>& authorized = {});
     [[nodiscard]] std::string request_impl(const Action&, std::string_view,
         const policy::PolicySnapshot&, std::int64_t, bool);
     [[nodiscard]] std::string request_or_get_impl(const Action&, std::string_view,

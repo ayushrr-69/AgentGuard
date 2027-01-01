@@ -77,6 +77,11 @@ public:
         std::uint64_t generation, std::string_view incarnation, std::string_view version, std::string_view digest) const = 0;
 };
 enum class ActivationState { unavailable, suspended, pending, acknowledged, uncertain };
+struct ActivationContext {
+    std::string incarnation;
+    std::uint64_t generation;
+    bool operator==(const ActivationContext&) const = default;
+};
 
 // Synthetic host-side admission contract. No live gateway is reconfigured.
 // A returned snapshot is immutable and remains bound for the request lifetime.
@@ -95,7 +100,8 @@ public:
     [[nodiscard]] std::optional<policy::PolicySnapshot> acquire() const;
     [[nodiscard]] bool permits(const policy::PolicySnapshot&) const override;
     // Trusted management operation. Suspension waits for the callback to finish.
-    [[nodiscard]] bool with_current(const std::function<void(const policy::PolicySnapshot&)>&) const;
+    [[nodiscard]] bool with_current(
+        const std::function<void(const policy::PolicySnapshot&, const ActivationContext&)>&) const;
     [[nodiscard]] bool accepts_approval_version(std::string_view version) const;
 private:
     struct Impl;

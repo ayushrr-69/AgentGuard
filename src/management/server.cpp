@@ -63,21 +63,6 @@ Json permissions(Permissions p) {
 }
 // Keep the management executable independent of the writable Store library.
 // Reader validates the enum pairs before returning an audit record.
-const char* audit_kind_name(agentguard::storage::AuditKind kind) {
-    constexpr const char* names[] = {"DECISION","DISPATCH_INTENT","EXECUTION_RESULT",
-        "APPROVAL_CLAIM","BUDGET_RESERVATION","BUDGET_SETTLEMENT","POLICY_PUBLICATION"};
-    auto n = static_cast<int>(kind);
-    if (n < 1 || n > 7) throw std::invalid_argument("invalid audit kind");
-    return names[n-1];
-}
-const char* audit_outcome_name(agentguard::storage::AuditOutcome outcome) {
-    constexpr const char* names[] = {"ALLOWED","DENIED","APPROVAL_REQUIRED","PENDING",
-        "SUCCEEDED","FAILED_NO_EFFECT","UNCERTAIN","CLAIMED","RESERVED",
-        "CONFIRMED_SUCCESS","CONFIRMED_NO_EFFECT","RETAINED_UNCERTAIN","PUBLISHED"};
-    auto n = static_cast<int>(outcome);
-    if (n < 1 || n > 13) throw std::invalid_argument("invalid audit outcome");
-    return names[n-1];
-}
 struct Service {
     Authority authority;
     Reader reader;
@@ -258,8 +243,10 @@ struct Service {
             if (!o.data) { unavailable(r,o); return; }
             auto out = observation(o); out["records"] = Json::array();
             for (const auto& item : o.data->records) {
+                if (!agentguard::storage::valid_audit_pair(static_cast<int>(item.event.kind), static_cast<int>(item.event.outcome)))
+                    throw std::invalid_argument("invalid audit pair");
                 out["records"].push_back({{"sequence",item.sequence},{"correlation",item.event.correlation},
-                    {"kind",audit_kind_name(item.event.kind)},{"outcome",audit_outcome_name(item.event.outcome)},
+                    {"kind",agentguard::storage::audit_name(item.event.kind)},{"outcome",agentguard::storage::audit_name(item.event.outcome)},
                     {"timestamp_ms",item.event.timestamp_ms}});
             }
             if (o.data->next) {

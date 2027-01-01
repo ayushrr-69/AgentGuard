@@ -2,6 +2,8 @@
 #include "agentguard/storage.hpp"
 #include "agentguard/budget.hpp"
 #include "security.hpp"
+#include "../examples/review_synthetic.hpp"
+#include <filesystem>
 #include <iostream>
 #include <array>
 #include <string_view>
@@ -42,9 +44,27 @@ void populate_demo(agentguard::storage::Store& store) {
 }
 int main(int argc, char** argv) {
     bool demo = argc == 3 && std::string_view(argv[1]) == "--demo";
-    if ((!demo && argc != 2) || sodium_init() < 0) return 1;
+    bool review = argc == 3 && std::string_view(argv[1]) == "--review";
+    if ((!demo && !review && argc != 2) || sodium_init() < 0) return 1;
     try {
-        agentguard::storage::Store store(argv[demo ? 2 : 1]);
+        if (review) {
+            synthetic::review_fixture::Fixture f;
+            auto reviewer = f.login("reviewer");
+            auto yes = f.propose("https-yes"), no = f.propose("https-no");
+            auto a = f.reviews.inspect(reviewer.token, yes, true);
+            auto b = f.reviews.inspect(reviewer.token, no, false);
+            f.reviews.decide(reviewer.token, a.handle, true);
+            {
+                auto tx = f.host.store.begin();
+                for (int i = 0; i < 130; ++i)
+                    tx.append_audit({"00112233445566778899aabbccddeeff",
+                        agentguard::storage::AuditKind::decision, agentguard::storage::AuditOutcome::allowed, 123+i});
+                tx.commit();
+            }
+            f.reviews.decide(reviewer.token, b.handle, false);
+            std::filesystem::copy_file(f.host.store.path(), argv[2]);
+        }
+        agentguard::storage::Store store(argv[demo || review ? 2 : 1]);
         auto tx = store.begin();
         tx.put_state("synthetic.secret","synthetic-private-payload");
         for (int i=0; i<130; ++i)

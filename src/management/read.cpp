@@ -151,10 +151,7 @@ void audit_schema(Database& db) {
                                {"outcome","INTEGER"},{"timestamp_ms","INTEGER"}});
 }
 bool event_valid(std::int64_t k, std::int64_t o) {
-    return (k == 1 && o >= 1 && o <= 3) || (k == 2 && o == 4) ||
-           (k == 3 && o >= 5 && o <= 7) || (k == 4 && o == 8) ||
-           (k == 5 && o == 9) || (k == 6 && o >= 10 && o <= 12) || (k == 7 && o == 13) ||
-           (k == 8 && (o == 14 || o == 15));
+    return storage::valid_audit_pair(k, o);
 }
 bool hex_id(std::string_view s) {
     return s.size() == 32 && std::all_of(s.begin(), s.end(), [](char c) {

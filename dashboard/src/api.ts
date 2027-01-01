@@ -34,6 +34,15 @@ const observation = (v: unknown): v is Observation & Record<string, unknown> =>
 const list = (v: unknown, check: (x: Record<string, unknown>) => boolean): boolean =>
   Array.isArray(v) && v.length <= 128 && v.every(x => object(x) && check(x));
 const bad = (): never => { throw new ApiError(0, "invalid_response"); };
+const auditPairs: Record<string, readonly string[]> = {
+  DECISION: ["ALLOWED", "DENIED", "APPROVAL_REQUIRED"], DISPATCH_INTENT: ["PENDING"],
+  EXECUTION_RESULT: ["SUCCEEDED", "FAILED_NO_EFFECT", "UNCERTAIN"], APPROVAL_CLAIM: ["CLAIMED"],
+  BUDGET_RESERVATION: ["RESERVED"], BUDGET_SETTLEMENT: ["CONFIRMED_SUCCESS", "CONFIRMED_NO_EFFECT", "RETAINED_UNCERTAIN"],
+  POLICY_PUBLICATION: ["PUBLISHED"], APPROVAL_DECISION: ["APPROVED", "REJECTED"]
+};
+const auditPair = (kind: unknown, outcome: unknown): boolean =>
+  typeof kind === "string" && Object.hasOwn(auditPairs, kind) &&
+  typeof outcome === "string" && auditPairs[kind]?.includes(outcome) === true;
 
 export function decodeSession(v: unknown): Session {
   if (!object(v) || !text(v.operator, 64) || !object(v.permissions)) return bad();
@@ -56,7 +65,7 @@ export function decodeData(view: View, v: unknown): Data {
     if (v.policy !== undefined && !observation(v.policy)) return bad();
   } else if (!observation(v) || v.availability !== "available") return bad();
   if (view === "audit" && (!list(v.records, x => number(x.sequence) && text(x.correlation, 32) &&
-      /^[a-f0-9]{32}$/.test(x.correlation) && text(x.kind, 64) && text(x.outcome, 64) && number(x.timestamp_ms)) ||
+      /^[a-f0-9]{32}$/.test(x.correlation) && auditPair(x.kind, x.outcome) && number(x.timestamp_ms)) ||
       !(v.next === null || (text(v.next, 577) && /^[a-f0-9]+\.[a-f0-9]{64}$/.test(v.next))))) return bad();
   if (view === "approvals" && (!bool(v.truncated) || !list(v.items, x => text(x.issuer, 128) &&
       text(x.subject, 128) && text(x.request_id, 64) && number(x.expires_ms) && x.state === "persisted_pending"))) return bad();

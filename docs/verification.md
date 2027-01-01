@@ -597,3 +597,31 @@ directory as `m6b2-investigation/first-debug-fixture-failure.log`.
 The fixture now releases its old gateway owner before replacement. The
 corrected tests validate schema v7 and the typed storage rejection.
 Historical durable-concurrency failures remain unexplained.
+
+## M6B2 focused corrections
+
+The [review contract](m6b2-human-approval.md) maps F1–F4 to regression tests.
+The authenticated HTTPS regression reproduced HTTP 400 `invalid_request`
+before the audit serializer correction. The corrected test reads both decisions
+across pages and with correlation filters. The regression also checks a
+session without audit permission. The original failure was caused by the
+serializer rejecting the valid schema-v7 audit kind.
+
+The coordinated request-ID mutation test uses a synthetic private database.
+The race tests use trusted synchronization points and retain the existing
+bounded storage waits. They check durable state, audit counts, accounting and
+executor calls. These tests do not establish protection against a hostile
+database owner.
+
+Final native WSL verification configured and built all three profiles with
+exit 0. Debug passed 327/327 in 59.32s, ASan/UBSan passed 327/327 in 98.29s,
+and TSan passed 327/327 in 156.60s with process-local `setarch -R`.
+Each CTest invocation exited 0. Incompatible sanitizer configuration exited
+1 with the expected rejection. The synthetic review demo exited 0.
+Both TypeScript checks, 19 frontend tests and the Vite production build
+passed. An initial TypeScript check rejected a possibly undefined lookup;
+the lookup was corrected before the final frontend verification.
+The HTTPS harness now runs the specific test selected by CTest.
+Whitespace validation passed. Added lines had zero matches for the
+reviewed private-key and common token patterns. No review ZIP, database,
+credential file or build output was added to the index.
