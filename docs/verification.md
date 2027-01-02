@@ -745,3 +745,34 @@ Frontend 23/23, both TypeScript checks and the production build passed.
 The embedded asset and both no-execution-symbol checks passed. The
 synthetic launcher started and stopped on interrupt. Incompatible sanitizer
 configuration was rejected as expected.
+
+## M6B3 transaction ownership correction
+
+Transaction completion and Store lease release are separate events. Commit
+and failed commit record transaction timing at completion. The FIFO lease
+remains owned until the transaction scope is destroyed, after associated
+statements have been finalized and any required rollback has run. Lease
+hold timing includes that remaining lifetime. Internal approval statements
+can therefore safely outlive `commit()` within the owning scope.
+
+`StoreContention.CommittedScopeOwnsConnectionThroughStatementCleanup`,
+`FailedCommitOwnsConnectionThroughStatementCleanup` and
+`AbandonedScopeOwnsConnectionThroughStatementCleanup` capture a synthetic
+SQLite connection using a test-only extension hook. Each holds a real prepared
+statement, observes a queued contender, finalizes the statement and verifies
+the contender cannot acquire until scope destruction. The failed commit uses
+an independent rollback-journal reader. The tests check the resulting durable
+state and contender progress.
+
+All three configure and build commands exited 0. Complete CTest runs passed
+345/345 in Debug (32.69 s), ASan/UBSan (55.39 s) and TSan (83.35 s), each
+with exit 0. TSan used process-local `setarch -R`. Incompatible sanitizer
+configuration exited 1 with the expected rejection. The three new tests also
+passed separately in each profile. The established focused workload ran three
+times per profile under normal and one-CPU contention conditions, all 18 runs
+exiting 0. Durations ranged from 0.740–0.947 s in Debug, 0.902–1.255 s in
+ASan/UBSan and 1.051–1.535 s in TSan. Logs and per-run metrics are in the
+native `m6b3-ownership-verification` directory. The frontend 23/23 tests,
+both TypeScript checks, production build, embedded asset and no-execution
+symbol checks passed. Historical failures remain recorded above. These
+bounded runs do not establish the cause of the historical hosted failure.

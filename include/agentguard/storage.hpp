@@ -118,6 +118,8 @@ public:
     [[nodiscard]] LockDiagnostics lock_diagnostics() const noexcept;
     // At most the most recent 64 completed or timed-out admissions.
     [[nodiscard]] std::vector<LockEvent> lock_events() const;
+    // The transaction retains exclusive Store ownership until destruction, even
+    // after commit or a failed commit. End its scope before calling Store again.
     class Transaction {
     public:
         ~Transaction();

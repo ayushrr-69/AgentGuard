@@ -463,8 +463,9 @@ TEST(StoreContention, QueuedContendersAndRepeatedAcquisitions) {
     for (auto& t : workers) t.join();
     EXPECT_TRUE(queued);
     EXPECT_EQ(order.size(), static_cast<std::size_t>(contenders * rounds));
-    if (order.size() >= contenders)
-        for (int i = 0; i < contenders; ++i) EXPECT_EQ(order[static_cast<std::size_t>(i)], i);
+    if (order.size() >= contenders) {
+        for (int i = 0; i < contenders; ++i) { EXPECT_EQ(order[static_cast<std::size_t>(i)], i); }
+    }
     auto d = store.lock_diagnostics();
     std::cout << "store_queue order=";
     for (int i : order) std::cout << i;

@@ -146,25 +146,31 @@ TEST(Storage, InvalidInputsPoisonTransaction) {
     Store store(temp.path());
     expect_error(ErrorCode::invalid_input, [&] { (void)store.get_state("bad key"); });
     expect_error(ErrorCode::invalid_input, [&] { (void)store.read_audit(correlation, max_audit_page + 1); });
-    auto tx = store.begin();
-    tx.put_state("before", "value");
-    expect_error(ErrorCode::invalid_input, [&] { tx.put_state("key", std::string(max_state_value + 1, 'x')); });
-    expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
+    {
+        auto tx = store.begin();
+        tx.put_state("before", "value");
+        expect_error(ErrorCode::invalid_input, [&] { tx.put_state("key", std::string(max_state_value + 1, 'x')); });
+        expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
+    }
     EXPECT_FALSE(store.get_state("before"));
 }
 TEST(Storage, AuditRejectsSecretsAndInvalidTransitions) {
     Temporary temp;
     Store store(temp.path());
-    auto tx = store.begin();
     auto event = decision();
     event.correlation = std::string(64, 'a');
-    expect_error(ErrorCode::invalid_input, [&] { tx.append_audit(event); });
-    expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
-    auto second = store.begin();
+    {
+        auto tx = store.begin();
+        expect_error(ErrorCode::invalid_input, [&] { tx.append_audit(event); });
+        expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
+    }
     event = decision();
     event.outcome = AuditOutcome::succeeded;
-    expect_error(ErrorCode::invalid_input, [&] { second.append_audit(event); });
-    expect_error(ErrorCode::transaction_failed, [&] { second.commit(); });
+    {
+        auto second = store.begin();
+        expect_error(ErrorCode::invalid_input, [&] { second.append_audit(event); });
+        expect_error(ErrorCode::transaction_failed, [&] { second.commit(); });
+    }
     EXPECT_TRUE(store.read_audit(correlation).empty());
 }
 TEST(Storage, AuditFailureRollsBackStateEvenIfCaught) {
@@ -172,10 +178,12 @@ TEST(Storage, AuditFailureRollsBackStateEvenIfCaught) {
     Store store(temp.path());
     Raw raw(temp.path());
     raw.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT,'synthetic'); END");
-    auto tx = store.begin();
-    tx.put_state("before", "value");
-    expect_error(ErrorCode::audit_write_failed, [&] { tx.append_audit(decision()); });
-    expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
+    {
+        auto tx = store.begin();
+        tx.put_state("before", "value");
+        expect_error(ErrorCode::audit_write_failed, [&] { tx.append_audit(decision()); });
+        expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
+    }
     raw.exec("DROP TRIGGER fail_audit");
     EXPECT_FALSE(store.get_state("before"));
     EXPECT_TRUE(store.read_audit(correlation).empty());
@@ -223,11 +231,13 @@ TEST(Storage, ConcurrentTransactionsSerializeAndPersist) {
 TEST(Storage, BoundedAuditPagesAndTypedOutcomes) {
     Temporary temp;
     Store store(temp.path());
-    auto tx = store.begin();
-    tx.append_audit(decision());
-    tx.append_audit({correlation, AuditKind::dispatch_intent, AuditOutcome::pending, 124});
-    tx.append_audit({correlation, AuditKind::execution_result, AuditOutcome::uncertain, 125});
-    tx.commit();
+    {
+        auto tx = store.begin();
+        tx.append_audit(decision());
+        tx.append_audit({correlation, AuditKind::dispatch_intent, AuditOutcome::pending, 124});
+        tx.append_audit({correlation, AuditKind::execution_result, AuditOutcome::uncertain, 125});
+        tx.commit();
+    }
     EXPECT_EQ(store.read_audit(correlation, 2).size(), 2U);
     const auto all = store.read_audit(correlation);
     ASSERT_EQ(all.size(), 3U);
@@ -239,15 +249,19 @@ TEST(Storage, AuditSchemaExcludesFreeTextAndSecrets) {
     Store store(temp.path());
     const std::string payload = "synthetic private document";
     const std::string credential(64, 'a');
-    auto tx = store.begin();
-    tx.put_state("synthetic", payload);
-    auto event = decision();
-    event.correlation = credential;
-    expect_error(ErrorCode::invalid_input, [&] { tx.append_audit(event); });
-    expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
-    auto valid = store.begin();
-    valid.append_audit(decision());
-    valid.commit();
+    {
+        auto tx = store.begin();
+        tx.put_state("synthetic", payload);
+        auto event = decision();
+        event.correlation = credential;
+        expect_error(ErrorCode::invalid_input, [&] { tx.append_audit(event); });
+        expect_error(ErrorCode::transaction_failed, [&] { tx.commit(); });
+    }
+    {
+        auto valid = store.begin();
+        valid.append_audit(decision());
+        valid.commit();
+    }
     Raw raw(temp.path());
     sqlite3_stmt* statement = nullptr;
     ASSERT_EQ(sqlite3_prepare_v2(raw.db, "SELECT * FROM audit_events", -1, &statement, nullptr), SQLITE_OK);
@@ -331,10 +345,79 @@ TEST(Storage, CommitBusyRollsBackWithoutRetry) {
         EXPECT_TRUE(inspection.read_audit(correlation).empty());
     }
     // A new explicit transaction is usable after the confirmed rollback.
-    auto next = store.begin();
-    next.put_state("explicit", "new");
-    next.commit();
+    { auto next = store.begin(); next.put_state("explicit", "new"); next.commit(); }
     EXPECT_EQ(store.get_state("explicit"), std::optional<std::string>("new"));
+}
+
+// SQLite's extension hook captures only this test's newly opened connection.
+// It lets the test hold a real prepared statement across transaction completion
+// without adding a production escape hatch to Store.
+thread_local sqlite3* captured_connection = nullptr;
+int capture_connection(sqlite3* db, char**, const sqlite3_api_routines*) {
+    captured_connection = db;
+    return SQLITE_OK;
+}
+enum class Completion { commit, busy, abandon };
+void check_transaction_ownership(Completion completion) {
+    Temporary temp;
+    const auto hook = reinterpret_cast<void (*)()>(capture_connection);
+    ASSERT_EQ(sqlite3_auto_extension(hook), SQLITE_OK);
+    std::unique_ptr<Store> store;
+    try { store = std::make_unique<Store>(temp.path()); }
+    catch (...) { sqlite3_cancel_auto_extension(hook); throw; }
+    sqlite3_cancel_auto_extension(hook);
+    ASSERT_NE(captured_connection, nullptr);
+    auto* connection = captured_connection;
+    captured_connection = nullptr;
+    store->enable_lock_diagnostics();
+    { auto tx = store->begin(); tx.put_state("baseline", "original"); tx.commit(); }
+    std::unique_ptr<Raw> reader;
+    if (completion == Completion::busy) {
+        reader = std::make_unique<Raw>(temp.path());
+        reader->exec("BEGIN; SELECT value FROM state_records WHERE key='baseline'");
+    }
+    std::atomic<bool> entered{false}, failed{false};
+    std::thread contender;
+    {
+        auto tx = store->begin();
+        sqlite3_stmt* raw_statement = nullptr;
+        ASSERT_EQ(sqlite3_prepare_v2(connection, "SELECT value FROM state_records", -1, &raw_statement, nullptr), SQLITE_OK);
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(raw_statement, sqlite3_finalize);
+        tx.put_state("owned", "value");
+        if (completion == Completion::commit) {
+            tx.commit();
+        } else if (completion == Completion::busy) {
+            expect_error(ErrorCode::commit_uncertain, [&] { tx.commit(); });
+            reader->exec("ROLLBACK");
+        }
+        contender = std::thread([&] {
+            try { (void)store->get_state("baseline"); entered = true; }
+            catch (...) { failed = true; }
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+        while (!entered && !failed && store->lock_diagnostics().waiting == 0 &&
+               std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+        EXPECT_EQ(store->lock_diagnostics().waiting, 1U);
+        EXPECT_FALSE(entered.load());
+        EXPECT_EQ(sqlite3_finalize(statement.release()), SQLITE_OK);
+        EXPECT_EQ(store->lock_diagnostics().waiting, 1U);
+        EXPECT_FALSE(entered.load());
+        // Scope destruction rolls back if needed, then releases the lease.
+    }
+    contender.join();
+    EXPECT_TRUE(entered.load());
+    EXPECT_FALSE(failed.load());
+    EXPECT_EQ(store->get_state("owned"), completion == Completion::commit
+        ? std::optional<std::string>("value") : std::nullopt);
+}
+TEST(StoreContention, CommittedScopeOwnsConnectionThroughStatementCleanup) {
+    check_transaction_ownership(Completion::commit);
+}
+TEST(StoreContention, FailedCommitOwnsConnectionThroughStatementCleanup) {
+    check_transaction_ownership(Completion::busy);
+}
+TEST(StoreContention, AbandonedScopeOwnsConnectionThroughStatementCleanup) {
+    check_transaction_ownership(Completion::abandon);
 }
 TEST(Storage, MultipleStoresSerializeIndependentWriters) {
     Temporary temp;

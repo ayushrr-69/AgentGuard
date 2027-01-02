@@ -208,7 +208,7 @@ struct Store::Impl {
     } changed;
     struct Waiter { Waiter* next = nullptr; };
     Waiter* first = nullptr;
-    Waiter* last = nullptr;
+    Waiter* tail_waiter = nullptr;
     std::size_t queued = 0;
     bool occupied = false;
     static constexpr std::size_t max_waiters = 256;
@@ -259,7 +259,7 @@ struct Store::Impl {
               event{tick(start), tick(acquired), 0, std::min(detail::gateway_phase, 8U), queued_count, transaction, false} {
             if (measured) {
                 ++p.stats.acquisitions;
-                if (transaction) ++p.stats.transactions; else ++p.stats.reads;
+                if (transaction) { ++p.stats.transactions; } else { ++p.stats.reads; }
                 Stats::maximum(p.stats.max_wait_us, elapsed(start));
                 ++p.stats.phases[std::min(detail::gateway_phase, 8U)];
                 if (p.stats.last_owner == std::this_thread::get_id()) ++p.stats.consecutive_acquisitions;
@@ -269,7 +269,7 @@ struct Store::Impl {
         Lease(Lease&& other) noexcept : impl(other.impl), owns(std::exchange(other.owns, false)),
             acquired(other.acquired), measured(other.measured), event(other.event) {}
         Lease(const Lease&) = delete;
-        void unlock() {
+        ~Lease() {
             if (!owns) return;
             if (measured) {
                 const auto hold = elapsed(acquired);
@@ -279,13 +279,12 @@ struct Store::Impl {
                 impl->record_event(event);
             }
             {
-                std::lock_guard lock(impl->gate);
+                std::lock_guard gate_lock(impl->gate);
                 impl->occupied = false;
                 owns = false;
             }
             impl->changed.notify_all();
         }
-        ~Lease() { unlock(); }
     };
 
     ~Impl() { if (db) sqlite3_close_v2(db); }
@@ -328,9 +327,9 @@ struct Store::Impl {
                 throw Error(ErrorCode::busy, 0, static_cast<std::int64_t>(elapsed(started)));
             }
             Waiter waiter;
-            if (last) last->next = &waiter;
+            if (tail_waiter) tail_waiter->next = &waiter;
             else first = &waiter;
-            last = &waiter;
+            tail_waiter = &waiter;
             ++queued;
             if (measured) Stats::maximum(stats.peak_waiting, ++stats.waiting);
             // Unlink on timeout or exception while the admission gate is held.
@@ -339,7 +338,7 @@ struct Store::Impl {
                 for (auto* p = first; p && p != &waiter; p = p->next) prev = p;
                 if (prev) prev->next = waiter.next;
                 else first = waiter.next;
-                if (last == &waiter) last = prev;
+                if (tail_waiter == &waiter) tail_waiter = prev;
                 --queued;
                 if (measured) --stats.waiting;
             };
@@ -682,6 +681,8 @@ std::vector<Store::LockEvent> Store::lock_events() const {
 
 struct Store::Transaction::Scope {
     std::shared_ptr<Impl> impl;
+    // Released after the destructor body, including any rollback. Statements
+    // associated with this transaction must be finalized before Scope ends.
     Impl::Lease lock;
     const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point body_started;
@@ -766,7 +767,6 @@ void Store::Transaction::commit() {
     if (scope_->failed) {
         scope_->impl->rollback();
         scope_->active = false;
-        scope_->lock.unlock();
         scope_->finish_timing();
         throw Error(ErrorCode::transaction_failed);
     }
@@ -776,14 +776,12 @@ void Store::Transaction::commit() {
         if (scope_->impl->measuring()) scope_->impl->stats.commit_us += Impl::elapsed(commit);
         scope_->impl->rollback();
         scope_->active = false;
-        scope_->lock.unlock();
         scope_->finish_timing();
         throw Error(ErrorCode::commit_uncertain, e.sqlite_code());
     }
     if (scope_->impl->measuring()) scope_->impl->stats.commit_us += Impl::elapsed(commit);
     scope_->active = false;
     scope_->finish_timing();
-    scope_->lock.unlock();
 }
 std::optional<std::string> Store::get_state(std::string_view key) {
     auto lock = impl_->lock();

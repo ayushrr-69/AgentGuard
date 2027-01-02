@@ -30,6 +30,18 @@ and checkpoint management and requires same-host access. See
 [SQLite WAL tradeoffs](https://www.sqlite.org/wal.html).
 
 The caller supplies an absolute path in a trusted private local directory.
+
+### Transaction ownership lifetime
+
+The FIFO Store lease belongs to the transaction scope. A successful commit,
+failed commit or rollback completes the SQLite transaction, but does not
+release the logical connection lease. The scope releases it only on destruction,
+after its rollback handling. Internal statements associated with the scope
+must be finalized before that destruction. This protects sequences of SQLite
+operations and error inspection from another Store user. SQLite's own mutexes
+do not provide this logical ownership. End the transaction scope before calling
+another Store operation on the same thread. Transaction timing ends at completion
+or rollback, while lease hold timing includes the remaining scope lifetime.
 The database and its journal must be protected from other writers.
 SQLite opens the final path with NOFOLLOW. Parent directory integrity,
 permissions, backups and encryption at rest are the host's responsibility.
