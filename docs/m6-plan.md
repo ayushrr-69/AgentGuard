@@ -1,8 +1,11 @@
 # M6 implementation plan
 
 M6A is [closed](m6a-closure.md) for controlled synthetic local development.
-M6B1 provides the [policy publication foundation](m6b1-policy-publication.md)
-for independent review. The
+M6B1 provides the [policy publication foundation](m6b1-policy-publication.md).
+M6B3 is independently approved at
+[`ca2cfa7`](https://github.com/ayushrr-69/AgentGuard/commit/ca2cfa7530b4089cd8e1eba41719aa6d7f562f84)
+with [integration CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/53320115387).
+The
 [security design](m6a-management-security.md) and
 [dependency preflight](m6a-dependency-preflight.md) describe the proposed
 service and frontend. See the [dashboard guide](m6a-dashboard.md) for the
@@ -117,6 +120,9 @@ CSRF, failed audit commits and uncertain outcomes. Fail closed on storage
 or authority errors. Test restart persistence and policy activation races.
 
 ## M6C — Synthetic interactive lab
+
+M6C1 uses deterministic model fixtures in an isolated synthetic deployment.
+M6C2 requires separate owner authorization for real-model acceptance.
 
 Allow an authorized operator to submit bounded natural-language tasks to
 the existing local model adapter. Display the actual bounded proposal,

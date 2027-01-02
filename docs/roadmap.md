@@ -58,5 +58,7 @@ M6B1 is independently approved at
 M6B2 implements the synthetic [authenticated review contract](m6b2-human-approval.md).
 See its [closure evidence](m6b2-closure.md).
 
-M6B3 implements the [synthetic management composition](m6b3-management.md)
-for independent review. M6C remains unstarted.
+M6B3 is approved at [ca2cfa7](https://github.com/ayushrr-69/AgentGuard/commit/ca2cfa7530b4089cd8e1eba41719aa6d7f562f84).
+The [integration CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/53320115387)
+passed 345/345 in all profiles. M6C1 covers the deterministic synthetic lab;
+M6C2 requires separate real-model authorization.

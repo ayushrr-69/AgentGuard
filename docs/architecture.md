@@ -153,3 +153,8 @@ publication service, activation fence and review coordinator in one process.
 The read-only executable retains its independent link boundary. The synthetic
 executable exposes no gateway transport or tool executor. Publication suspends
 admission and cannot acknowledge a live gateway.
+
+M6B3 is independently approved at
+[`ca2cfa7`](https://github.com/ayushrr-69/AgentGuard/commit/ca2cfa7530b4089cd8e1eba41719aa6d7f562f84).
+The Store lease retains ownership through transaction scope cleanup. The
+historical hosted concurrency failure remains incompletely explained.

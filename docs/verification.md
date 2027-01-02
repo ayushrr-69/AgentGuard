@@ -746,6 +746,17 @@ The embedded asset and both no-execution-symbol checks passed. The
 synthetic launcher started and stopped on interrupt. Incompatible sanitizer
 configuration was rejected as expected.
 
+## M6B3 closure
+
+Independent review approved
+[`ca2cfa7`](https://github.com/ayushrr-69/AgentGuard/commit/ca2cfa7530b4089cd8e1eba41719aa6d7f562f84).
+The [master integration run](https://github.com/ayushrr-69/AgentGuard/actions/runs/53320115387)
+passed 345/345 in Debug, ASan/UBSan and TSan. Each job checked out the
+approved SHA. The branch run also passed 23 frontend tests and the transaction
+ownership regressions. Historical contention failures and the unresolved hosted
+scheduling cause remain recorded below. Bounded passing runs do not guarantee
+all future scheduling conditions.
+
 ## M6B3 transaction ownership correction
 
 Transaction completion and Store lease release are separate events. Commit
