@@ -690,3 +690,58 @@ The synthetic launcher started and stopped on interrupt. The incompatible
 sanitizer configure failed with the expected diagnostic. The first rejection
 check used an incorrect CMake option and failed earlier on missing SQLite
 discovery; the corrected check exercised the intended guard.
+
+## M6B3 Store contention investigation
+
+The [failed ASan job](https://github.com/ayushrr-69/AgentGuard/actions/runs/53275044064/job/164984407860)
+at `b660bef8822f4b6ac51ad9e3f8310febdb19cb70` recorded six local
+`STORE_BUSY` waiters around 250 ms, SQLite primary code zero and zero
+transaction time. One of four authorized writes completed. The independent
+Store was inspected after the workers joined. The preserved local failure
+excerpt has SHA-256
+`1ab4c7a89f47aed17372db326e74af01fa2029e8585a2ed051807f0e7cdbe074`.
+The historical evidence does not establish the host scheduling cause.
+
+In a controlled experiment six waiters each made three transactions.
+The original polling lock admitted them in orders `000111222333555444`
+in Debug, `000111444555333222` in ASan/UBSan and
+`000333444111555222` in TSan. Each first waiter could reacquire before
+already queued peers. Maximum observed waits were 70.092, 70.278 and
+81.787 ms respectively. The original loop also checked its deadline only
+after a failed try-lock, allowing a late successful acquisition.
+
+The replacement admits queued waiters in order and removes expired waiters.
+The same workload produced `012345012345012345` in all three profiles.
+The 250 ms local deadline and separate SQLite busy handling remain unchanged.
+The experiment establishes overtaking in the old implementation, not the
+precise cause of the hosted failure. Long transaction bodies, SQLite sync
+latency and scheduler delays can still cause bounded rejection.
+
+Three regression tests cover held-lock timeout and cleanup, queued repeated
+acquisition, and rollback with independent SQLite writer contention.
+The existing payload and durable accounting assertions remain in place.
+The original C++ steady-clock condition wait produced TSan warnings with
+the installed runtime, which lacks a `pthread_cond_clockwait` interceptor.
+That failed experiment is retained in the native investigation directory.
+Linux now uses a monotonic `pthread_cond_timedwait`. No sanitizer suppression
+was added.
+
+Final configure and build exited 0 in all profiles. CTest passed 342/342
+in Debug (32.10 s), ASan/UBSan (56.12 s) and TSan (82.08 s).
+TSan used process-local `setarch -R`. Three focused runs per profile
+and condition passed with exit 0. Each ran the original eight-worker test
+and the three contention tests. The contention condition pinned the test
+and one CPU-burning process to one allowed CPU.
+
+Maximum observed gateway wait and hold times across the three runs, in ms,
+were 34.878 / 7.230 for Debug normal and 71.019 / 13.930 under contention.
+ASan/UBSan recorded 48.429 / 8.326 normal and 79.223 / 23.574 under
+contention. TSan recorded 68.760 / 12.199 normal and 118.615 / 31.816
+under contention. These are separate maxima and need not describe one hold.
+Per-run durations, phase totals and outputs are retained in the native
+`m6b3-lock-investigation` directory.
+
+Frontend 23/23, both TypeScript checks and the production build passed.
+The embedded asset and both no-execution-symbol checks passed. The
+synthetic launcher started and stopped on interrupt. Incompatible sanitizer
+configuration was rejected as expected.

@@ -12,6 +12,9 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <thread>
+#include <algorithm>
+#include <chrono>
+#include <iostream>
 
 namespace {
 using namespace synthetic;
@@ -344,6 +347,7 @@ const char* outcome_label(O outcome) {
 }
 TEST(DurableConcurrency, DistinctPayloadsStayAssociatedAndIndependentStoreCanInspect) {
     Directory dir; auto trace = std::make_shared<ConcurrentTrace>(); Host host(dir.path, 100, trace);
+    host.store.enable_lock_diagnostics();
     storage::Store other(db(dir));
     std::barrier start(8);
     std::atomic<int> success{0};
@@ -385,6 +389,115 @@ TEST(DurableConcurrency, DistinctPayloadsStayAssociatedAndIndependentStoreCanIns
     Raw raw(db(dir));
     EXPECT_EQ(raw.number("SELECT count(*) FROM dispatch_intents WHERE state=2"), 4);
     EXPECT_NO_THROW((void)other.get_state("inspection"));
+    const auto d = host.store.lock_diagnostics();
+    std::cout << "gateway_store acquisitions=" << d.acquisitions << " timeouts=" << d.timeouts
+              << " max_wait_us=" << d.max_wait_us << " max_hold_us=" << d.max_hold_us
+              << " begin_us=" << d.begin_us << " body_us=" << d.body_us
+              << " commit_us=" << d.commit_us << " rollback_us=" << d.rollback_us
+              << " sqlite_busy=" << d.sqlite_busy << " consecutive=" << d.consecutive_acquisitions << "\n";
+}
+
+TEST(StoreContention, HeldTransactionTimesOutAndReleases) {
+    Directory dir; storage::Store store(db(dir)); store.enable_lock_diagnostics();
+    std::atomic<unsigned> busy{0};
+    {
+        auto held = store.begin();
+        auto wait = [&] {
+            try { auto tx = store.begin(); }
+            catch (const storage::Error& e) {
+                if (e.code() == storage::ErrorCode::busy && e.sqlite_code() == 0) ++busy;
+            }
+        };
+        std::thread first(wait), second(wait);
+        first.join(); second.join();
+        EXPECT_EQ(busy, 2U);
+        held.commit();
+    }
+    { auto tx = store.begin(); tx.put_state("after", "ok"); tx.commit(); }
+    EXPECT_EQ(store.get_state("after"), "ok");
+    auto d = store.lock_diagnostics();
+    EXPECT_EQ(d.timeouts, 2U);
+    EXPECT_EQ(d.waiting, 0U);
+    EXPECT_GE(d.max_hold_us, 200000U);
+    const auto events = store.lock_events();
+    ASSERT_LE(events.size(), 64U);
+    EXPECT_EQ(std::count_if(events.begin(), events.end(), [](const auto& e) { return e.timed_out; }), 2);
+    for (const auto& e : events) {
+        EXPECT_GT(e.wait_start_us, 0U);
+        if (!e.timed_out) {
+            EXPECT_GE(e.acquired_us, e.wait_start_us);
+            EXPECT_GE(e.released_us, e.acquired_us);
+        }
+    }
+    std::cout << "store_held wait_max_us=" << d.max_wait_us << " hold_max_us=" << d.max_hold_us
+              << " begin_us=" << d.begin_us << " body_us=" << d.body_us << " commit_us=" << d.commit_us << "\n";
+}
+
+TEST(StoreContention, QueuedContendersAndRepeatedAcquisitions) {
+    Directory dir; storage::Store store(db(dir)); store.enable_lock_diagnostics();
+    constexpr int contenders = 6, rounds = 3;
+    std::vector<int> order;
+    std::vector<std::thread> workers;
+    bool queued = true;
+    {
+        auto held = store.begin();
+        for (int i = 0; i < contenders; ++i) {
+            workers.emplace_back([&, i] {
+                try {
+                    for (int n = 0; n < rounds; ++n) {
+                        auto tx = store.begin();
+                        // The Store lock serializes this test-only observation.
+                        order.push_back(i);
+                        tx.put_state("worker" + std::to_string(i), std::to_string(n));
+                        tx.commit();
+                    }
+                } catch (const storage::Error&) {}
+            });
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
+            while (store.lock_diagnostics().waiting < static_cast<unsigned>(i + 1) &&
+                   std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+            if (store.lock_diagnostics().waiting < static_cast<unsigned>(i + 1)) { queued = false; break; }
+        }
+        held.commit();
+    }
+    for (auto& t : workers) t.join();
+    EXPECT_TRUE(queued);
+    EXPECT_EQ(order.size(), static_cast<std::size_t>(contenders * rounds));
+    if (order.size() >= contenders)
+        for (int i = 0; i < contenders; ++i) EXPECT_EQ(order[static_cast<std::size_t>(i)], i);
+    auto d = store.lock_diagnostics();
+    std::cout << "store_queue order=";
+    for (int i : order) std::cout << i;
+    std::cout << " max_wait_us=" << d.max_wait_us << " max_hold_us=" << d.max_hold_us
+              << " peak_waiters=" << d.peak_waiting << " consecutive=" << d.consecutive_acquisitions
+              << " timeouts=" << d.timeouts << " body_us=" << d.body_us << " commit_us=" << d.commit_us << "\n";
+    EXPECT_EQ(d.waiting, 0U);
+}
+
+TEST(StoreContention, RollbackAndIndependentSqliteBusyRemainDistinct) {
+    Directory dir; storage::Store store(db(dir)); store.enable_lock_diagnostics();
+    {
+        auto tx = store.begin();
+        tx.put_state("partial", "no");
+        EXPECT_THROW(tx.put_state("", "bad"), storage::Error);
+    }
+    EXPECT_FALSE(store.get_state("partial"));
+    Raw other(db(dir)); other.exec("BEGIN IMMEDIATE");
+    try { auto tx = store.begin(); FAIL() << "expected SQLite busy"; }
+    catch (const storage::Error& e) {
+        EXPECT_EQ(e.code(), storage::ErrorCode::busy);
+        EXPECT_EQ(e.sqlite_code(), SQLITE_BUSY);
+        EXPECT_EQ(e.lock_wait_us(), 0);
+    }
+    other.exec("ROLLBACK");
+    { auto tx = store.begin(); tx.put_state("recovered", "yes"); tx.commit(); }
+    EXPECT_EQ(store.get_state("recovered"), "yes");
+    const auto d = store.lock_diagnostics();
+    EXPECT_EQ(d.timeouts, 0U);
+    EXPECT_GE(d.sqlite_busy, 1U);
+    EXPECT_GT(d.rollback_us, 0U);
+    std::cout << "sqlite_busy=" << d.sqlite_busy << " begin_us=" << d.begin_us
+              << " rollback_us=" << d.rollback_us << " local_timeouts=" << d.timeouts << "\n";
 }
 TEST(DurableConcurrency, IndependentStoreTransactionsShareReplayAndBudget) {
     Directory dir; Host host(dir.path, 2);

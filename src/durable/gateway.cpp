@@ -168,12 +168,18 @@ std::optional<policy::Principal> Gateway::authenticate(std::string_view credenti
     return impl_->auth->authenticate(credential);
 }
 Result Gateway::handle(std::string_view credential, std::string_view json) const {
+    struct PhaseScope {
+        unsigned previous = storage::detail::gateway_phase;
+        ~PhaseScope() { storage::detail::gateway_phase = previous; }
+    } phase_scope;
+    storage::detail::gateway_phase = 0;
     bool dispatched = false;
     auto phase = OperationPhase::authentication;
     auto since = std::chrono::steady_clock::now();
     storage::detail::reset_transaction_timing();
     const auto enter = [&](OperationPhase next) {
         phase = next; since = std::chrono::steady_clock::now();
+        storage::detail::gateway_phase = static_cast<unsigned>(next);
         storage::detail::reset_transaction_timing();
     };
     try {

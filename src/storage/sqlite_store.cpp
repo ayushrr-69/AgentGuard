@@ -13,8 +13,16 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
+#include <condition_variable>
+#include <system_error>
+#ifdef __linux__
+#include <cerrno>
+#include <pthread.h>
+#include <time.h>
+#endif
 #include <filesystem>
 #include <limits>
 #include <map>
@@ -155,16 +163,137 @@ std::string_view to_string(AuditOutcome o) noexcept {
 }
 
 struct Store::Impl {
+    using Clock = std::chrono::steady_clock;
     sqlite3* db = nullptr;
     std::string path;
     int budget = 100;
-    std::mutex mutex;
+    // The gate protects admission only. Database work runs under logical
+    // ownership, outside the gate. Release/acquire on the gate publishes it.
+    std::mutex gate;
+    // On Linux use a monotonic pthread condition variable. Older sanitizer
+    // runtimes intercept timedwait but do not intercept cond_clockwait.
+    struct Condition {
+#ifdef __linux__
+        pthread_cond_t cv{};
+        Condition() {
+            pthread_condattr_t attr;
+            int rc = pthread_condattr_init(&attr);
+            if (rc) throw std::system_error(rc, std::generic_category());
+            rc = pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+            if (!rc) rc = pthread_cond_init(&cv, &attr);
+            pthread_condattr_destroy(&attr);
+            if (rc) throw std::system_error(rc, std::generic_category());
+        }
+        ~Condition() { pthread_cond_destroy(&cv); }
+        void notify_all() noexcept { pthread_cond_broadcast(&cv); }
+        bool wait_until(std::unique_lock<std::mutex>& lock, Clock::time_point deadline) {
+            timespec now{};
+            if (::clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+                throw std::system_error(errno, std::generic_category());
+            auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(deadline - Clock::now()).count();
+            if (remaining <= 0) return true;
+            const auto ns = static_cast<std::int64_t>(now.tv_nsec) + remaining;
+            timespec until{now.tv_sec + static_cast<time_t>(ns / 1000000000), static_cast<long>(ns % 1000000000)};
+            const int rc = pthread_cond_timedwait(&cv, lock.mutex()->native_handle(), &until);
+            if (rc && rc != ETIMEDOUT) throw std::system_error(rc, std::generic_category());
+            return rc == ETIMEDOUT;
+        }
+#else
+        std::condition_variable cv;
+        void notify_all() noexcept { cv.notify_all(); }
+        bool wait_until(std::unique_lock<std::mutex>& lock, Clock::time_point deadline) {
+            return cv.wait_until(lock, deadline) == std::cv_status::timeout;
+        }
+#endif
+    } changed;
+    struct Waiter { Waiter* next = nullptr; };
+    Waiter* first = nullptr;
+    Waiter* last = nullptr;
+    std::size_t queued = 0;
+    bool occupied = false;
+    static constexpr std::size_t max_waiters = 256;
     bool healthy = true;
+    static std::uint64_t elapsed(Clock::time_point from) noexcept {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - from).count());
+    }
+    struct Stats {
+        std::atomic_bool enabled{false};
+        std::atomic_uint64_t acquisitions{0}, timeouts{0}, queue_rejected{0}, waiting{0}, peak_waiting{0};
+        std::atomic_uint64_t transactions{0}, reads{0};
+        std::atomic_uint64_t max_wait_us{0}, max_hold_us{0}, total_hold_us{0};
+        std::atomic_uint64_t begin_us{0}, body_us{0}, commit_us{0}, rollback_us{0};
+        std::atomic_uint64_t consecutive_acquisitions{0}, sqlite_busy{0}, sqlite_other_errors{0};
+        std::array<std::atomic_uint64_t, 9> phases{};
+        mutable std::mutex events_mutex;
+        std::array<Store::LockEvent, 64> events{};
+        std::size_t event_count = 0;
+        std::thread::id last_owner; // accessed only by the logical owner
+        static void maximum(std::atomic_uint64_t& slot, std::uint64_t value) noexcept {
+            auto old = slot.load(std::memory_order_relaxed);
+            while (old < value && !slot.compare_exchange_weak(old, value, std::memory_order_relaxed)) {}
+        }
+    } stats;
+    bool measuring() const noexcept { return stats.enabled.load(std::memory_order_relaxed); }
+    static std::uint64_t tick(Clock::time_point t) noexcept {
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count());
+    }
+    void record_event(Store::LockEvent event) noexcept {
+        std::lock_guard lock(stats.events_mutex);
+        stats.events[stats.event_count % stats.events.size()] = event;
+        ++stats.event_count;
+    }
+    void record_error(int rc) noexcept {
+        if (!measuring() || rc == SQLITE_OK) return;
+        const auto primary = rc & 0xff;
+        if (primary == SQLITE_BUSY || primary == SQLITE_LOCKED) ++stats.sqlite_busy;
+        else ++stats.sqlite_other_errors;
+    }
+    struct Lease {
+        Impl* impl;
+        bool owns = true;
+        Clock::time_point acquired;
+        bool measured;
+        Store::LockEvent event;
+        Lease(Impl& p, Clock::time_point start, bool transaction, std::size_t queued_count)
+            : impl(&p), acquired(Clock::now()), measured(p.measuring()),
+              event{tick(start), tick(acquired), 0, std::min(detail::gateway_phase, 8U), queued_count, transaction, false} {
+            if (measured) {
+                ++p.stats.acquisitions;
+                if (transaction) ++p.stats.transactions; else ++p.stats.reads;
+                Stats::maximum(p.stats.max_wait_us, elapsed(start));
+                ++p.stats.phases[std::min(detail::gateway_phase, 8U)];
+                if (p.stats.last_owner == std::this_thread::get_id()) ++p.stats.consecutive_acquisitions;
+                p.stats.last_owner = std::this_thread::get_id();
+            }
+        }
+        Lease(Lease&& other) noexcept : impl(other.impl), owns(std::exchange(other.owns, false)),
+            acquired(other.acquired), measured(other.measured), event(other.event) {}
+        Lease(const Lease&) = delete;
+        void unlock() {
+            if (!owns) return;
+            if (measured) {
+                const auto hold = elapsed(acquired);
+                impl->stats.total_hold_us += hold;
+                Stats::maximum(impl->stats.max_hold_us, hold);
+                event.released_us = tick(Clock::now());
+                impl->record_event(event);
+            }
+            {
+                std::lock_guard lock(impl->gate);
+                impl->occupied = false;
+                owns = false;
+            }
+            impl->changed.notify_all();
+        }
+        ~Lease() { unlock(); }
+    };
 
     ~Impl() { if (db) sqlite3_close_v2(db); }
     void exec(const char* sql) {
         budget = 100;
-        check(sqlite3_exec(db, sql, nullptr, nullptr, nullptr));
+        const int rc = sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
+        record_error(rc);
+        check(rc);
     }
     Statement statement(const char* sql) { return Statement(db, sql, budget); }
     std::int64_t scalar(const char* sql) {
@@ -175,23 +304,77 @@ struct Store::Impl {
         return value;
     }
     void rollback() noexcept {
+        const auto started = Clock::now();
         if (db && !sqlite3_get_autocommit(db)) {
             budget = 100;
-            if (sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr) != SQLITE_OK ||
+            const int rc = sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+            record_error(rc);
+            if (rc != SQLITE_OK ||
                 !sqlite3_get_autocommit(db)) healthy = false;
         }
+        if (measuring()) stats.rollback_us += elapsed(started);
     }
-    std::unique_lock<std::mutex> lock() {
-        std::unique_lock<std::mutex> guard(mutex, std::defer_lock);
-        const auto deadline = std::chrono::steady_clock::now() + lock_timeout;
-        while (!guard.try_lock()) {
-            if (std::chrono::steady_clock::now() >= deadline)
-                throw Error(ErrorCode::busy, 0, std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() - (deadline - lock_timeout)).count());
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    Lease lock(bool transaction = false) {
+        const auto started = Clock::now();
+        const bool measured = measuring();
+        const auto deadline = started + lock_timeout;
+        std::unique_lock admission(gate);
+        if (occupied || first) {
+            if (queued == max_waiters) {
+                if (measured) {
+                    ++stats.queue_rejected;
+                    record_event({tick(started), 0, 0, std::min(detail::gateway_phase, 8U), queued, transaction, false});
+                }
+                throw Error(ErrorCode::busy, 0, static_cast<std::int64_t>(elapsed(started)));
+            }
+            Waiter waiter;
+            if (last) last->next = &waiter;
+            else first = &waiter;
+            last = &waiter;
+            ++queued;
+            if (measured) Stats::maximum(stats.peak_waiting, ++stats.waiting);
+            // Unlink on timeout or exception while the admission gate is held.
+            const auto remove = [&] {
+                Waiter* prev = nullptr;
+                for (auto* p = first; p && p != &waiter; p = p->next) prev = p;
+                if (prev) prev->next = waiter.next;
+                else first = waiter.next;
+                if (last == &waiter) last = prev;
+                --queued;
+                if (measured) --stats.waiting;
+            };
+            try {
+                while (occupied || first != &waiter) {
+                    if (changed.wait_until(admission, deadline) && Clock::now() >= deadline) break;
+                }
+            } catch (...) {
+                remove();
+                changed.notify_all();
+                throw;
+            }
+            const bool expired = Clock::now() >= deadline;
+            remove();
+            if (expired) {
+                if (measured) {
+                    ++stats.timeouts; Stats::maximum(stats.max_wait_us, elapsed(started));
+                    record_event({tick(started), 0, 0, std::min(detail::gateway_phase, 8U), queued, transaction, true});
+                }
+                changed.notify_all();
+                throw Error(ErrorCode::busy, 0, static_cast<std::int64_t>(elapsed(started)));
+            }
+        } else if (Clock::now() >= deadline) {
+            if (measured) {
+                ++stats.timeouts;
+                record_event({tick(started), 0, 0, std::min(detail::gateway_phase, 8U), queued, transaction, true});
+            }
+            throw Error(ErrorCode::busy, 0, static_cast<std::int64_t>(elapsed(started)));
         }
+        occupied = true;
+        const auto queued_count = queued;
+        admission.unlock();
+        Lease lease(*this, started, transaction, queued_count);
         if (!healthy) throw Error(ErrorCode::storage_failure);
-        return guard;
+        return lease;
     }
     void verify_schema(int version) {
         constexpr std::array<std::pair<const char*, const char*>, 3> expected{{
@@ -471,18 +654,57 @@ Store::Store(const std::string& path) : impl_(std::make_shared<Impl>()) {
 }
 Store::~Store() = default;
 std::string Store::path() const { return impl_->path; }
+void Store::enable_lock_diagnostics() noexcept { impl_->stats.enabled.store(true, std::memory_order_relaxed); }
+Store::LockDiagnostics Store::lock_diagnostics() const noexcept {
+    const auto& s = impl_->stats;
+    LockDiagnostics out;
+    out.acquisitions = s.acquisitions; out.timeouts = s.timeouts; out.queue_rejected = s.queue_rejected;
+    out.transaction_acquisitions = s.transactions; out.read_acquisitions = s.reads;
+    out.waiting = s.waiting; out.peak_waiting = s.peak_waiting;
+    out.max_wait_us = s.max_wait_us; out.max_hold_us = s.max_hold_us; out.total_hold_us = s.total_hold_us;
+    out.begin_us = s.begin_us; out.body_us = s.body_us; out.commit_us = s.commit_us; out.rollback_us = s.rollback_us;
+    out.consecutive_acquisitions = s.consecutive_acquisitions;
+    out.sqlite_busy = s.sqlite_busy; out.sqlite_other_errors = s.sqlite_other_errors;
+    for (std::size_t i = 0; i < out.phase_acquisitions.size(); ++i) out.phase_acquisitions[i] = s.phases[i];
+    return out;
+}
+std::vector<Store::LockEvent> Store::lock_events() const {
+    const auto& stats = impl_->stats;
+    std::vector<LockEvent> result;
+    result.reserve(stats.events.size());
+    std::lock_guard lock(stats.events_mutex);
+    const auto count = std::min(stats.event_count, stats.events.size());
+    const auto start = stats.event_count - count;
+    for (std::size_t i = start; i < stats.event_count; ++i)
+        result.push_back(stats.events[i % stats.events.size()]);
+    return result;
+}
 
 struct Store::Transaction::Scope {
     std::shared_ptr<Impl> impl;
-    std::unique_lock<std::mutex> lock;
+    Impl::Lease lock;
     const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::time_point body_started;
+    bool body_finished = false;
     bool timed = false;
     bool active = false;
     bool failed = false;
-    explicit Scope(std::shared_ptr<Impl> p) : impl(std::move(p)), lock(impl->lock()) {
+    explicit Scope(std::shared_ptr<Impl> p) : impl(std::move(p)), lock(impl->lock(true)) {
+        const auto begin = Impl::Clock::now();
         try { impl->exec("BEGIN IMMEDIATE"); }
-        catch (...) { finish_timing(); throw; }
+        catch (...) {
+            if (impl->measuring()) impl->stats.begin_us += Impl::elapsed(begin);
+            finish_timing(); throw;
+        }
+        if (impl->measuring()) impl->stats.begin_us += Impl::elapsed(begin);
+        body_started = Impl::Clock::now();
         active = true;
+    }
+    void finish_body() noexcept {
+        if (!body_finished && active) {
+            if (impl->measuring()) impl->stats.body_us += Impl::elapsed(body_started);
+            body_finished = true;
+        }
     }
     void finish_timing() noexcept {
         if (!timed) {
@@ -491,7 +713,7 @@ struct Store::Transaction::Scope {
             timed = true;
         }
     }
-    ~Scope() { if (active) impl->rollback(); finish_timing(); }
+    ~Scope() { if (active) { finish_body(); impl->rollback(); } finish_timing(); }
     void require_active() const {
         if (!active || failed) throw Error(ErrorCode::transaction_failed);
     }
@@ -540,6 +762,7 @@ void Store::Transaction::append_audit(const AuditEvent& event) {
 }
 void Store::Transaction::commit() {
     if (!scope_->active) throw Error(ErrorCode::transaction_failed);
+    scope_->finish_body();
     if (scope_->failed) {
         scope_->impl->rollback();
         scope_->active = false;
@@ -547,14 +770,17 @@ void Store::Transaction::commit() {
         scope_->finish_timing();
         throw Error(ErrorCode::transaction_failed);
     }
+    const auto commit = Impl::Clock::now();
     try { scope_->impl->exec("COMMIT"); }
     catch (const Error& e) {
+        if (scope_->impl->measuring()) scope_->impl->stats.commit_us += Impl::elapsed(commit);
         scope_->impl->rollback();
         scope_->active = false;
         scope_->lock.unlock();
         scope_->finish_timing();
         throw Error(ErrorCode::commit_uncertain, e.sqlite_code());
     }
+    if (scope_->impl->measuring()) scope_->impl->stats.commit_us += Impl::elapsed(commit);
     scope_->active = false;
     scope_->finish_timing();
     scope_->lock.unlock();

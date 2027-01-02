@@ -157,3 +157,25 @@ RAII rolls back abandoned work. SQLite serializes writers, so a bounded
 busy wait provides a clear failure under contention. The gateway will
 need a later integration step to require the audit transaction before
 dispatch. A database commit cannot prove an external action happened.
+# Store admission and diagnostics
+
+Each Store serializes access to its SQLite connection. Admission uses a
+bounded FIFO queue with a 250 ms monotonic deadline and at most 256 queued
+waiters. Ordering starts when a caller enters the admission gate. Timed-out
+waiters are removed while holding that gate. The connection remains owned
+through transaction completion or rollback. SQLite's separate 250 ms busy
+handling and durability settings are unchanged.
+
+The queue prevents later enqueued callers from overtaking earlier ones.
+It cannot guarantee progress under arbitrary scheduler delays, a long
+transaction or external SQLite contention. A caller can still receive a
+busy error. No request or execution is retried by this mechanism.
+
+Trusted hosts may enable aggregate lock diagnostics. The bounded event
+buffer retains up to 64 completed or timed-out admissions, with monotonic
+wait, acquisition and release timestamps, gateway phase, queue depth and
+read/transaction category. Zero acquisition denotes a rejected admission.
+Aggregate transaction timings include BEGIN, caller-controlled body, COMMIT
+and rollback wall time. SQLite error counters cover transaction-control
+statements. The metrics contain no request content or credentials. Timings
+include scheduling delays and do not measure CPU time.

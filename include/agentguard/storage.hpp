@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -96,6 +97,27 @@ struct AuditPage {
 class Store {
     struct Impl;
 public:
+    // Opt-in aggregate diagnostics for a trusted host. No request data is recorded.
+    struct LockDiagnostics {
+        std::uint64_t acquisitions = 0, timeouts = 0, queue_rejected = 0, waiting = 0, peak_waiting = 0;
+        std::uint64_t transaction_acquisitions = 0, read_acquisitions = 0;
+        std::uint64_t max_wait_us = 0, max_hold_us = 0, total_hold_us = 0;
+        std::uint64_t begin_us = 0, body_us = 0, commit_us = 0, rollback_us = 0;
+        std::uint64_t consecutive_acquisitions = 0, sqlite_busy = 0, sqlite_other_errors = 0;
+        // Gateway phase 0..7, or 8 for operations outside a gateway.
+        std::array<std::uint64_t, 9> phase_acquisitions{};
+    };
+    struct LockEvent {
+        // Monotonic microseconds, with zero for an absent acquisition or release.
+        std::uint64_t wait_start_us = 0, acquired_us = 0, released_us = 0;
+        unsigned phase = 8;
+        std::size_t queued = 0;
+        bool transaction = false, timed_out = false;
+    };
+    void enable_lock_diagnostics() noexcept;
+    [[nodiscard]] LockDiagnostics lock_diagnostics() const noexcept;
+    // At most the most recent 64 completed or timed-out admissions.
+    [[nodiscard]] std::vector<LockEvent> lock_events() const;
     class Transaction {
     public:
         ~Transaction();
