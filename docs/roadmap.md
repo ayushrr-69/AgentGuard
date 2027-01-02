@@ -17,7 +17,8 @@ Each milestone depends on review and approval of the preceding milestone. Accept
 | M5 — approved | MCP adapter, external client interoperability and deployment verification | [M5 closure](verification.md#m5-closure) records hosted cross-UID verification and limitations. |
 | M6A — approved | Read-only management service and React dashboard | [M6A closure](m6a-closure.md) records controlled synthetic local verification. |
 | M6B1 — review | Durable policy publication and synthetic activation contract | [Publication contract](m6b1-policy-publication.md) requires independent review before M6B2. |
-| M6B2 / M6B3 / M6C | Human approval authority, management mutations and synthetic lab | Unstarted. [M6 plan](m6-plan.md) defines staged acceptance gates. |
+| M6B2 | Human approval authority | [Approved](m6b2-closure.md). |
+| M6B3 / M6C | Management mutations and synthetic lab | [M6 plan](m6-plan.md) defines staged acceptance gates. |
 | M7 | Adversarial tests and reproducible benchmarks | Publish scripts, raw measurements, environment details and limitations; verify synthetic isolation. |
 | M8 | Final audit, documentation and portfolio release | Resolve blocking findings and link claims to reproducible evidence and CI. |
 
@@ -54,5 +55,5 @@ evidence remain separate. M5C covers integrated deployment isolation.
 
 M6B1 is independently approved at
 [`c306ca8`](https://github.com/ayushrr-69/AgentGuard/commit/c306ca8c50b642de1f99f3ddd38e82f558cfda5b).
-M6B2 implements the synthetic [authenticated review contract](m6b2-human-approval.md)
-for independent review. M6B3 and M6C remain unstarted.
+M6B2 implements the synthetic [authenticated review contract](m6b2-human-approval.md).
+See its [closure evidence](m6b2-closure.md).
