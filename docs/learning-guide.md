@@ -163,3 +163,12 @@ from the build directory. The [review contract](m6b2-human-approval.md)
 explains the session, action binding and transaction boundaries. The demo
 checks real synthetic file effects and audit records. A reviewer decision
 alone never dispatches a tool.
+
+## M6B3 synthetic dashboard
+
+Follow the [local demonstration](m6b3-management.md#local-demonstration).
+The reader sees read-only views. The reviewer inspects exact action material
+and confirms a decision. The publisher validates an edited policy and confirms
+its digest against the current head. Publishing leaves activation suspended.
+The audit explorer reads the actual synthetic ledger. Restart the demo for
+a fresh fixture after publication.

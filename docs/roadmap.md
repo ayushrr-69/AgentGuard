@@ -57,3 +57,6 @@ M6B1 is independently approved at
 [`c306ca8`](https://github.com/ayushrr-69/AgentGuard/commit/c306ca8c50b642de1f99f3ddd38e82f558cfda5b).
 M6B2 implements the synthetic [authenticated review contract](m6b2-human-approval.md).
 See its [closure evidence](m6b2-closure.md).
+
+M6B3 implements the [synthetic management composition](m6b3-management.md)
+for independent review. M6C remains unstarted.

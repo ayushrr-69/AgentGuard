@@ -88,6 +88,10 @@ authority must remain distinct from agent and publisher authority.
 
 ## M6B3 — Secure management API and React integration
 
+The [synthetic management implementation](m6b3-management.md) is submitted
+for independent review. It retains a separate read-only deployment and has
+no production activation or tool execution endpoint.
+
 Add separate publisher and reviewer permissions. Parse proposed policy text
 with the existing strict parser, show validation errors and a bounded diff,
 and publish only after server authorization. Store immutable versions and

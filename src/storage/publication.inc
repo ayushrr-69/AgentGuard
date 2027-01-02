@@ -106,7 +106,8 @@ Validation Service::validate(std::string_view json) {
     auto p = prepare(json);
     return difference(p, current());
 }
-Published Service::publish(std::string_view json, std::string_view expected, std::string_view proof) {
+Published Service::publish(std::string_view json, std::string_view expected, std::string_view proof,
+                           const std::function<bool()>& authorized) {
     auto p = prepare(json);
     if ((!expected.empty() && !policy::detail::identifier(expected)) || proof.empty() || proof.size() > 1024)
         reject(ErrorCode::unauthorized);
@@ -130,6 +131,8 @@ Published Service::publish(std::string_view json, std::string_view expected, std
     }
     if (db.scalar("SELECT count(*) FROM policy_versions") >= static_cast<std::int64_t>(max_versions))
         reject(ErrorCode::capacity);
+    // Trusted host check under the storage transaction, immediately before writes.
+    if (authorized && !authorized()) reject(ErrorCode::unauthorized);
     {
         auto insert = db.statement("INSERT INTO policy_versions(version,digest,canonical,published_ms,issuer,subject) "
                                    "VALUES(?1,?2,?3,?4,?5,?6)");

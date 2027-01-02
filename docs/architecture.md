@@ -145,3 +145,11 @@ the intended gateway, version, digest and generation. A stored head does
 not establish runtime activation. A fixed-snapshot durable gateway can
 check the synthetic admission fence. Coordinating all deployed gateways
 and publication callers remains a separately reviewed integration.
+
+## M6B3 synthetic management
+
+The [synthetic management composition](m6b3-management.md) owns its Store,
+publication service, activation fence and review coordinator in one process.
+The read-only executable retains its independent link boundary. The synthetic
+executable exposes no gateway transport or tool executor. Publication suspends
+admission and cannot acknowledge a live gateway.

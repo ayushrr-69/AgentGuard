@@ -6,6 +6,7 @@ import { DataView, Icon, Mark, Notice, Observed, sections, useObservationClock }
 import { logoutFailure, restorationFailure } from "./auth-state.ts";
 import { loginOperator, logoutOperator, restoreOperator, rotateOperator } from "./auth.ts";
 import { AuthNotifications, Generation, scopedFetch, pageHistory, type Ticket } from "./generation.ts";
+import { PolicyManager, ReviewManager } from "./management.tsx";
 import "./style.css";
 
 type Phase = "checking" | "signedout" | "limited" | "error" | "active" | "logout_unconfirmed";
@@ -16,9 +17,10 @@ const labels: Record<View, string> = {
   policy: "Inspect the acknowledged runtime snapshot",
 };
 
-function Workspace({ session, invalidate, ticket }: { session: Session; invalidate: (e: unknown) => void; ticket: Ticket }) {
+function Workspace({ session, invalidate, ticket, csrf }: { session: Session; invalidate: (e: unknown) => void; ticket: Ticket; csrf: string }) {
   useObservationClock();
   const [view, setView] = useState<View>("overview");
+  const [manage, setManage] = useState<"policy" | "reviews" | null>(null);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [refresh, setRefresh] = useState(0);
   const [filter, setFilter] = useState("");
@@ -57,7 +59,8 @@ function Workspace({ session, invalidate, ticket }: { session: Session; invalida
     return () => controller.abort();
   }, [path, view, refresh, invalidate, ticket, cursor]);
   const navigate = (next: View) => {
-    if (next === view) return;
+    if (next === view && !manage) return;
+    setManage(null); setRefresh(x => x + 1);
     cancelView();
     setLoad({ kind: "loading" });
     resetPages(); setFilter(""); setDraft(""); setFilterError(""); setView(next);
@@ -75,18 +78,25 @@ function Workspace({ session, invalidate, ticket }: { session: Session; invalida
     <aside className="sidebar">
       <div className="brand"><Mark/><div><strong>AgentGuard</strong><span>Management console</span></div></div>
       <div className="nav-label">Workspace</div>
-      <nav aria-label="Management views">{visible.map(s => <button key={s.id} className={s.id === view ? "nav-item selected" : "nav-item"}
-        aria-current={s.id === view ? "page" : undefined} onClick={() => navigate(s.id)}><Icon name={s.id}/>{s.label}</button>)}</nav>
+      <nav aria-label="Management views">{visible.map(s => <button key={s.id} className={!manage && s.id === view ? "nav-item selected" : "nav-item"}
+        aria-current={!manage && s.id === view ? "page" : undefined} onClick={() => navigate(s.id)}><Icon name={s.id}/>{s.label}</button>)}
+        {session.permissions["policy.publish"] && <button className={manage === "policy" ? "nav-item selected" : "nav-item"}
+          aria-current={manage === "policy" ? "page" : undefined} onClick={() => setManage("policy")}>Manage policy</button>}
+        {session.permissions["approval.decide"] && session.permissions["approvals.global.read"] &&
+          <button className={manage === "reviews" ? "nav-item selected" : "nav-item"}
+            aria-current={manage === "reviews" ? "page" : undefined} onClick={() => setManage("reviews")}>Review decisions</button>}
+      </nav>
       <div className="sidebar-note"><span className="note-line"/>Synthetic local environment</div>
     </aside>
     <main className="main">
-      <header className="page-head"><div><div className="eyebrow">Management / {current.label}</div>
-        <h1>{current.label}</h1><p>{labels[view]}</p></div>
-        <button className="secondary" onClick={() => {
+      <header className="page-head"><div><div className="eyebrow">Management / {manage === "policy" ? "Manage policy" : manage === "reviews" ? "Review decisions" : current.label}</div>
+        <h1>{manage === "policy" ? "Manage policy" : manage === "reviews" ? "Review decisions" : current.label}</h1>
+        <p>{manage ? "Synthetic management operations" : labels[view]}</p></div>
+        {!manage && <button className="secondary" onClick={() => {
           cancelView();
           setLoad({ kind: "loading" }); if (view === "audit") resetPages(); setRefresh(x => x + 1);
-        }} disabled={load.kind === "loading"}>Refresh view</button></header>
-      {view === "audit" && <form className="filter-bar" onSubmit={apply}>
+        }} disabled={load.kind === "loading"}>Refresh view</button>}</header>
+      {!manage && view === "audit" && <form className="filter-bar" onSubmit={apply}>
         <label htmlFor="correlation">Correlation ID <span className="muted">optional</span></label>
         <div className="filter-row"><input id="correlation" value={draft} onChange={e => setDraft(e.target.value)}
           maxLength={32} placeholder="32 lowercase hex characters" aria-describedby={filterError ? "filter-error" : undefined}/>
@@ -97,16 +107,18 @@ function Workspace({ session, invalidate, ticket }: { session: Session; invalida
           }}>Clear</button></div>
         {filterError && <p id="filter-error" role="alert">{filterError}</p>}
       </form>}
-      <section className="content" aria-label={current.label} aria-busy={load.kind === "loading"}>
-        {load.kind === "loading" && <Notice title="Loading observation">Contacting the management service.</Notice>}
-        {load.kind === "error" && <Notice tone="error" title={errorLabel(load.error)}>
+      <section className="content" aria-label={manage === "policy" ? "Manage policy" : manage === "reviews" ? "Review decisions" : current.label} aria-busy={!manage && load.kind === "loading"}>
+        {manage === "policy" && <PolicyManager ticket={ticket} csrf={csrf} invalidate={invalidate}/>}
+        {manage === "reviews" && <ReviewManager ticket={ticket} csrf={csrf} invalidate={invalidate}/>}
+        {!manage && load.kind === "loading" && <Notice title="Loading observation">Contacting the management service.</Notice>}
+        {!manage && load.kind === "error" && <Notice tone="error" title={errorLabel(load.error)}>
           Use Refresh view to try again when ready.
           {load.error instanceof ApiError && load.error.observation &&
             <><p>Source state · {load.error.observation.availability}</p><Observed value={load.error.observation}/></>}
         </Notice>}
-        {load.kind === "ready" && <DataView view={view} data={load.data}/>}
+        {!manage && load.kind === "ready" && <DataView view={view} data={load.data}/>}
       </section>
-      {view === "audit" && <div className="pagination" aria-label="Audit pagination">
+      {!manage && view === "audit" && <div className="pagination" aria-label="Audit pagination">
         <p className="observed">Pages share one snapshot. Refresh starts a new snapshot. Up to 32 pages are retained.</p>
         <button className="secondary" disabled={index === 0 || load.kind === "loading"} onClick={() => {
           const previous = pages.current[index - 1];
@@ -269,7 +281,7 @@ function App() {
     <div><button className="text-button" disabled={busy} onClick={() => void rotate()}>Rotate session</button>
       <button className="text-button" disabled={busy} onClick={() => void logout()}>Sign out</button></div></header>
     {message && <div className="banner" role="status">{message}</div>}
-    <Workspace key={epoch} session={session} invalidate={invalidate} ticket={ticket}/></>;
+    <Workspace key={epoch} session={session} invalidate={invalidate} ticket={ticket} csrf={csrf.current}/></>;
 }
 
 createRoot(document.getElementById("root")!).render(<App/>);

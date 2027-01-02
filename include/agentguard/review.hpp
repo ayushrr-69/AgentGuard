@@ -19,7 +19,7 @@ private:
 struct Inspection {
     approval::Action action; // Untrusted display text, for a synthetic fixture only.
     std::string request_id, action_digest, policy_digest, handle;
-    std::int64_t expires_ms;
+    std::int64_t expires_ms, handle_expires_ms;
 };
 // Optional trusted synchronization points for deterministic synthetic tests.
 enum class Checkpoint { before_storage, authorized };

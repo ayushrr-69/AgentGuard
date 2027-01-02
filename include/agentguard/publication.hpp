@@ -59,7 +59,7 @@ public:
         : store_(store), clock_(clock), authority_(authority) {}
     [[nodiscard]] Validation validate(std::string_view json);
     [[nodiscard]] Published publish(std::string_view json, std::string_view expected_version,
-                                    std::string_view proof);
+                                    std::string_view proof, const std::function<bool()>& authorized = {});
     [[nodiscard]] std::optional<Published> current();
 private:
     [[nodiscard]] std::optional<Published> load(storage::Store::Transaction&);

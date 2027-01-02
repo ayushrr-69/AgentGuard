@@ -170,4 +170,12 @@ session and activation fences are held. A concurrent revocation or suspension
 that wins the fence prevents authorization. An already authorized transaction
 may finish before the change takes effect. The private database and trusted
 host remain security preconditions. Coordinated unrestricted database writes
-are outside this boundary. Writable management HTTP routes remain disabled.
+are outside this boundary. The read-only deployment has no writable routes.
+
+The separate [M6B3 synthetic service](m6b3-management.md) requires HTTPS,
+same-origin CSRF validation and independent publisher/reviewer permissions.
+Session revocation and rotation serialize with the final authorization check
+under storage contention. A bounded operation gate limits concurrent mutations.
+No management route can execute tools or acknowledge activation. The host,
+private database and synthetic material are trusted. An uncertain commit
+requires reconciliation and is never automatically retried.

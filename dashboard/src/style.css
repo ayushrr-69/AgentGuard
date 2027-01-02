@@ -112,6 +112,14 @@ input { color: var(--ink); background: #fff; border: 1px solid #a8bcb6; padding:
 .auth-card .notice { margin-bottom: 16px; }
 .login-form { display: grid; gap: 9px; }
 .login-form button { margin-top: 9px; }
+.manage-panel { display: grid; gap: 14px; max-width: 900px; min-width: 0; }
+.manage-panel textarea { width: 100%; min-height: 240px; resize: vertical; padding: 12px; color: var(--ink);
+  border: 1px solid #a8bcb6; border-radius: 8px; font: .88rem ui-monospace, Consolas, monospace; }
+.manage-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.review-card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-wrap: anywhere; }
+dialog { color: var(--ink); border: 1px solid var(--line); border-radius: 14px; max-width: min(90vw, 460px); padding: 24px; }
+dialog::backdrop { background: #15282c80; }
+dialog p { margin: 12px 0; }
 @media (max-width: 800px) {
   .workspace { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .table-hint { display: block; }

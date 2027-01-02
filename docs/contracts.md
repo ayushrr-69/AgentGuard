@@ -64,3 +64,7 @@ server session and a scoped, single-attempt review handle. It verifies the
 exact managed-policy action binding and commits the decision with typed audit
 evidence. The handle confers no execution permission. An agent must submit
 the matching request through the durable gateway after approval.
+
+The opt-in [M6B3 HTTP contract](m6b3-management.md) maps server-authenticated
+publisher and reviewer sessions to bounded policy and review operations.
+Mutation responses distinguish confirmed results, conflicts and uncertainty.

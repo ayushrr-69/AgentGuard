@@ -22,7 +22,8 @@ including hosted [cross-UID verification](docs/verification.md#m5-closure).
 M6A provides the approved synthetic, read-only [management dashboard](docs/m6a-dashboard.md).
 The [M6B1 publication foundation](docs/m6b1-policy-publication.md) is approved.
 The [M6B2 approval foundation](docs/m6b2-closure.md) is independently approved.
-M6B3 is under review. M6C remains unstarted.
+The [M6B3 synthetic management dashboard](docs/m6b3-management.md) is under
+review. M6C remains unstarted.
 
 ## Architecture
 

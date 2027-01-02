@@ -125,6 +125,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(agentguard_management src/management/server.cpp)
         target_link_libraries(agentguard_management PRIVATE agentguard_management_security OpenSSL::SSL OpenSSL::Crypto)
         agentguard_warnings(agentguard_management)
+        # Explicitly separate synthetic-only composition. The read-only target
+        # above never links the writable Store or review coordinator.
+        add_library(agentguard_management_mutations STATIC src/management/mutations.cpp)
+        target_link_libraries(agentguard_management_mutations PUBLIC agentguard_review)
+        agentguard_warnings(agentguard_management_mutations)
+        add_executable(agentguard_management_synthetic src/management/server.cpp)
+        target_compile_definitions(agentguard_management_synthetic PRIVATE AGENTGUARD_SYNTHETIC_MANAGEMENT)
+        target_link_libraries(agentguard_management_synthetic PRIVATE agentguard_management_mutations OpenSSL::SSL OpenSSL::Crypto)
+        agentguard_warnings(agentguard_management_synthetic)
         if(AGENTGUARD_DASHBOARD_DIR)
             find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
             if(NOT IS_ABSOLUTE "${AGENTGUARD_DASHBOARD_DIR}")
@@ -142,6 +151,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             add_dependencies(agentguard_management dashboard_assets)
             target_include_directories(agentguard_management PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
             target_compile_definitions(agentguard_management PRIVATE AGENTGUARD_DASHBOARD)
+            add_dependencies(agentguard_management_synthetic dashboard_assets)
+            target_include_directories(agentguard_management_synthetic PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+            target_compile_definitions(agentguard_management_synthetic PRIVATE AGENTGUARD_DASHBOARD)
         endif()
     endif()
     add_library(agentguard_durable STATIC src/durable/gateway.cpp)
@@ -279,6 +291,22 @@ if(BUILD_TESTING)
             target_compile_definitions(management_test_server PRIVATE AGENTGUARD_TEST_PORT)
             target_link_libraries(management_test_server PRIVATE agentguard_management_security OpenSSL::SSL OpenSSL::Crypto)
             agentguard_warnings(management_test_server)
+            add_executable(management_mutation_test_server src/management/server.cpp)
+            target_compile_definitions(management_mutation_test_server PRIVATE
+                AGENTGUARD_TEST_PORT AGENTGUARD_SYNTHETIC_MANAGEMENT)
+            target_link_libraries(management_mutation_test_server PRIVATE agentguard_management_mutations
+                OpenSSL::SSL OpenSSL::Crypto)
+            agentguard_warnings(management_mutation_test_server)
+            if(AGENTGUARD_DASHBOARD_DIR)
+                add_dependencies(management_mutation_test_server dashboard_assets)
+                target_include_directories(management_mutation_test_server PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+                target_compile_definitions(management_mutation_test_server PRIVATE AGENTGUARD_DASHBOARD)
+            endif()
+            foreach(case IN ITEMS policy reviews transport concurrent fault_audit fault_commit sessions)
+                add_test(NAME ManagementMutations.${case}
+                    COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_mutations_test.py
+                        $<TARGET_FILE:management_mutation_test_server> $<TARGET_FILE:management_fixture> ${case})
+            endforeach()
             if(AGENTGUARD_DASHBOARD_DIR)
                 add_dependencies(management_test_server dashboard_assets)
                 target_include_directories(management_test_server PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -294,6 +322,9 @@ if(BUILD_TESTING)
             add_test(NAME ManagementBoundary.NoExecutionSymbols
                 COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_boundary_test.py
                     ${CMAKE_NM} $<TARGET_FILE:agentguard_management>)
+            add_test(NAME ManagementBoundary.SyntheticNoExecutionSymbols
+                COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_boundary_test.py
+                    ${CMAKE_NM} $<TARGET_FILE:agentguard_management_synthetic> --synthetic)
             foreach(case IN ITEMS permissions_low permissions_midlow permissions_midhigh permissions_high
                     auth_boundary cursor approval_decision_audit rate_and_capacity tls_and_framing slow_clients_and_shutdown
                     restore_and_typed_errors quota_and_logout unavailable_classification complete_framing

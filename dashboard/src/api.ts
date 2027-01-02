@@ -1,4 +1,5 @@
-export const permissions = ["audit.global.read", "approvals.global.read", "budgets.global.read", "policy.read"] as const;
+export const permissions = ["audit.global.read", "approvals.global.read", "budgets.global.read", "policy.read",
+  "policy.publish", "approval.decide"] as const;
 export type Permission = typeof permissions[number];
 export type Access = Record<Permission, boolean>;
 export type Session = { operator: string; permissions: Access };
@@ -18,9 +19,10 @@ export class ApiError extends Error {
   status: number;
   code: string;
   observation?: Observation;
-  constructor(status: number, code: string, observation?: Observation) {
+  reason?: string;
+  constructor(status: number, code: string, observation?: Observation, reason?: string) {
     super(code);
-    this.status = status; this.code = code; this.observation = observation;
+    this.status = status; this.code = code; this.observation = observation; this.reason = reason;
   }
 }
 const object = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -47,8 +49,9 @@ const auditPair = (kind: unknown, outcome: unknown): boolean =>
 export function decodeSession(v: unknown): Session {
   if (!object(v) || !text(v.operator, 64) || !object(v.permissions)) return bad();
   const p = v.permissions;
-  if (!permissions.every(k => bool(p[k]))) return bad();
-  return { operator: v.operator, permissions: Object.fromEntries(permissions.map(k => [k, p[k]])) as Access };
+  if (!permissions.slice(0, 4).every(k => bool(p[k])) ||
+      !permissions.slice(4).every(k => p[k] === undefined || bool(p[k]))) return bad();
+  return { operator: v.operator, permissions: Object.fromEntries(permissions.map(k => [k, p[k] ?? false])) as Access };
 }
 export function decodeCsrf(v: unknown): string {
   if (!object(v) || typeof v.csrf !== "string" || !/^[a-f0-9]{64}$/.test(v.csrf)) return bad();
@@ -123,7 +126,8 @@ export async function request(path: string, options: { method?: "GET" | "POST"; 
     if (!response.ok) {
       const code = object(data) && text(data.error, 64) ? data.error : "request_failed";
       const obs = observation(data) ? data : undefined;
-      throw new ApiError(response.status, code, obs);
+      const reason = object(data) && text(data.reason, 64) ? data.reason : undefined;
+      throw new ApiError(response.status, code, obs, reason);
     }
     return data;
   } catch (error) {

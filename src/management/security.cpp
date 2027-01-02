@@ -297,6 +297,18 @@ bool Authority::with_reviewer(const std::string& token,
     fn(it->second.operator_id, id, still_valid);
     return true;
 }
+bool Authority::with_publisher(const std::string& token, const std::string& csrf,
+    const std::function<void(const std::string&, const std::function<bool()>&)>& fn) {
+    if (!token_ok(token) || !token_ok(csrf)) return false;
+    std::lock_guard lock(mutex_);
+    const auto t = clock_(); prune(t);
+    auto it = sessions_.find(digest(token));
+    if (it == sessions_.end() || !it->second.permissions.policy_publish ||
+        !equal(it->second.csrf_digest,digest("csrf-check:"+csrf)) || !valid_session(it->second,t)) return false;
+    const auto valid = [&] { return valid_session(it->second,clock_()); };
+    fn(it->second.operator_id, valid);
+    return true;
+}
 bool Authority::logout(const std::string& token, const std::string& value) {
     if (!token_ok(token) || !token_ok(value)) return false;
     std::lock_guard lock(mutex_);

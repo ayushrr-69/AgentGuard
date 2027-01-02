@@ -271,6 +271,37 @@ TEST(Review, DurableHeadChangeRejectsOldInspection) {
     EXPECT_THROW(f.reviews.decide(reviewer.token, old.handle, true), approval::Error);
     check_decision(f, "head", 1, 0);
 }
+TEST(Review, PublisherExpiryDuringStorageWaitCannotPublish) {
+    using namespace std::chrono_literals;
+    Fixture f; auto publisher = f.login("publisher");
+    std::promise<void> entered, resume;
+    auto entered_f = entered.get_future(); auto resume_f = resume.get_future().share();
+    std::atomic<bool> rejected{false};
+    std::thread worker;
+    {
+        auto held = f.host.store.begin();
+        worker = std::thread([&] {
+            try {
+                f.sessions.with_publisher(publisher.token, publisher.csrf, [&](const auto&, const auto& valid) {
+                    entered.set_value();
+                    if (resume_f.wait_for(15s) != std::future_status::ready) throw std::runtime_error("test barrier");
+                    (void)f.publications.publish(synthetic::review_fixture::policy_text("v2"), "v1",
+                                                 "synthetic-publish", valid);
+                });
+            } catch (const publication::Error& e) { rejected = e.code() == publication::ErrorCode::unauthorized; }
+            catch (...) {}
+        });
+        EXPECT_EQ(entered_f.wait_for(15s), std::future_status::ready);
+        f.session_time += 15 * 60 * 1000;
+        resume.set_value();
+    }
+    worker.join();
+    EXPECT_TRUE(rejected);
+    Raw raw(f.host.store.path());
+    EXPECT_EQ(raw.number("SELECT count(*) FROM policy_versions"), 1);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM audit_events WHERE kind=7"), 1);
+    EXPECT_EQ(f.host.executor->calls, 0U);
+}
 TEST(Review, RevocationAndSuspensionBeforeAuthorization) {
     Fixture f; auto id = f.propose("before"); auto reviewer = f.login("reviewer");
     auto view = f.reviews.inspect(reviewer.token, id, true);

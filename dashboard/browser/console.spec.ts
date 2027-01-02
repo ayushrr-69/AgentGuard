@@ -27,9 +27,10 @@ async function mockService(page: Page) {
       budgets: { ...observed, pending_reservations: 0 }, policy: { ...observed, availability: "unavailable" } };
     else if (path === "audit") body = { ...observed,
       records: [{ sequence: url.searchParams.has("cursor") ? 2 : 1, correlation,
-        kind: "<img src=x>", outcome: "ALLOWED", timestamp_ms: 1234 }],
+        kind: "DECISION", outcome: "ALLOWED", timestamp_ms: 1234 }],
       next: url.searchParams.has("cursor") ? null : "aa." + "b".repeat(64) };
-    else if (path === "approvals") body = { ...observed, items: [], truncated: true };
+    else if (path === "approvals") body = { ...observed, items: [{ issuer: "demo", subject: "<img src=x>",
+      request_id: "synthetic", expires_ms: 1234, state: "persisted_pending" }], truncated: true };
     else if (path === "budgets") body = { ...observed, accounts: [], truncated: false,
       reservations: { pending: 0, succeeded: 0, no_effect: 0, uncertain: 0 }, reservation_observed_ms: Date.now() };
     else { status = 503; body = { error: "source_unavailable", availability: "unavailable", observed_ms: Date.now() }; }
@@ -48,13 +49,14 @@ test("restore, rotate, browse, filter and logout", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Audit explorer" }).click();
-  await expect(page.getByText("<img src=x>")).toBeVisible();
-  await expect(page.locator("img")).toHaveCount(0);
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page.getByText("Page 2")).toBeVisible();
   await page.getByLabel("Correlation ID").fill(correlation);
   await page.getByRole("button", { name: "Apply filter" }).click();
   await expect(page.getByText("Page 1")).toBeVisible();
+  await page.getByRole("button", { name: "Approvals" }).click();
+  await expect(page.getByText("<img src=x>")).toBeVisible();
+  await expect(page.locator("img")).toHaveCount(0);
   await page.getByRole("button", { name: "Rotate session" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByLabel("Password")).toBeVisible();
@@ -106,7 +108,7 @@ test("back and forward retain the original audit snapshot until refresh", async 
     const cursor = new URL(route.request().url()).searchParams.get("cursor");
     calls++;
     await route.fulfill({ json: { ...observed, records: [{ sequence: cursor ? 2 : calls === 1 ? 1 : 99,
-      correlation, kind: "decision", outcome: "allowed", timestamp_ms: 1234 }],
+      correlation, kind: "DECISION", outcome: "ALLOWED", timestamp_ms: 1234 }],
       next: cursor ? null : "aa." + "b".repeat(64) } });
   });
   await login(page);

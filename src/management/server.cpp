@@ -6,6 +6,9 @@
 #include <httplib.h>
 #include <openssl/ssl.h>
 #include "security.hpp"
+#ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
+#include "mutations.hpp"
+#endif
 #ifdef AGENTGUARD_DASHBOARD
 #include "dashboard_assets.hpp"
 #endif
@@ -23,7 +26,12 @@ using namespace agentguard::management;
 using namespace agentguard::management::web;
 using Request = httplib::Request;
 using Response = httplib::Response;
-constexpr std::size_t body_max = 16384, response_max = 2*1024*1024;
+#ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
+constexpr std::size_t body_max = 400000;
+#else
+constexpr std::size_t body_max = 16384;
+#endif
+constexpr std::size_t response_max = 2*1024*1024;
 constexpr const char* session_cookie = "__Host-agentguard";
 constexpr const char* pre_cookie = "__Host-agentguard-pre";
 void send(Response& res, int status, const Json& body) {
@@ -58,17 +66,31 @@ template<class T> void unavailable(Response& r, const Observation<T>& o) {
                          {"availability",availability(o.availability)},{"observed_ms",o.observed_ms}});
 }
 Json permissions(Permissions p) {
-    return {{"audit.global.read",p.global_audit},{"approvals.global.read",p.global_approvals},
+    Json out = {{"audit.global.read",p.global_audit},{"approvals.global.read",p.global_approvals},
             {"budgets.global.read",p.global_budgets},{"policy.read",p.policy_read}};
+#ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
+    out["policy.publish"] = p.policy_publish;
+    out["approval.decide"] = p.approval_decide;
+#else
+    out["policy.publish"] = false;
+    out["approval.decide"] = false;
+#endif
+    return out;
 }
 // Keep the management executable independent of the writable Store library.
 // Reader validates the enum pairs before returning an audit record.
 struct Service {
     Authority authority;
     Reader reader;
+#ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
+    SyntheticMutations mutations;
+#endif
     const std::string host, origin;
     Service(std::vector<Operator> ops, std::string db, int port)
-      : authority(std::move(ops)), reader(std::move(db)),
+      : authority(std::move(ops)), reader(db),
+#ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
+        mutations(authority,db),
+#endif
         host("127.0.0.1:"+std::to_string(port)), origin("https://"+host) {}
     bool boundary(const Request& q) const {
         std::size_t header_bytes = 0;
@@ -160,6 +182,17 @@ struct Service {
                 if (!result) { error(r,401,"login_failed"); return; }
                 issued(r,*result); return;
             }
+#ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
+            if (path.starts_with("/api/v1/manage/")) {
+                auto current = session_for(r,session);
+                if (!current) return;
+                if (q.get_header_value("Content-Type") != "application/json") {
+                    error(r,400,"invalid_request"); return;
+                }
+                auto result = mutations.post(path,parse_bounded(q.body,body_max),session,csrf,*current);
+                send(r,result.status,result.body); return;
+            }
+#endif
             if (!q.body.empty()) { error(r,400,"invalid_request"); return; }
             if (path == "/api/v1/auth/restore") {
                 if (q.get_header_value("X-AgentGuard-Request") != "1") {
@@ -188,6 +221,12 @@ struct Service {
         auto s = session_for(r,session);
         if (!s) return;
         auto p = s->permissions;
+#ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
+        if (path.starts_with("/api/v1/manage/") && q.target == path) {
+            auto result = mutations.get(path,session,*s);
+            send(r,result.status,result.body); return;
+        }
+#endif
         if (path != "/api/v1/audit" && q.target != path) { error(r,400,"invalid_query"); return; }
         if (path == "/api/v1/auth/session") {
             send(r,200,Json{{"operator",s->operator_id},{"permissions",permissions(p)}}); return;

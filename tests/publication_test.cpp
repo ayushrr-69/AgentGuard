@@ -96,6 +96,20 @@ TEST(Publication, AuthorityVersionAndExpectedHeadAreIndependent) {
     error(P::conflict, [&] { (void)service.publish(policy_json("v2"), "", "synthetic-publisher"); });
     EXPECT_EQ(store.read_audit(first.digest().substr(0, 32)).size(), 1U);
 }
+TEST(Publication, FinalAuthorizationRejectsWithoutWriting) {
+    Fixture f; storage::Store store(f.path); Clock clock; Publisher publisher;
+    publication::Service service(store, clock, publisher);
+    (void)service.publish(policy_json("v1"), "", "synthetic-publisher");
+    int checks = 0;
+    error(P::unauthorized, [&] {
+        (void)service.publish(policy_json("v2"), "v1", "synthetic-publisher", [&] { ++checks; return false; });
+    });
+    EXPECT_EQ(checks, 1);
+    EXPECT_EQ(service.current()->snapshot().version(), "v1");
+    Raw raw(f.path);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM policy_versions"), 1);
+    EXPECT_EQ(raw.number("SELECT count(*) FROM audit_events WHERE kind=7"), 1);
+}
 TEST(Publication, PublisherProofMustBindVersionDigestAndExpectedHead) {
     struct Scoped final : publication::PublisherAuthority {
         std::string version, digest, expected;

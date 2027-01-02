@@ -91,11 +91,12 @@ Inspection Service::inspect(const std::string& token, const std::string& id, boo
             impl_->prune(now);
             if (impl_->handles.size() >= max_handles) reject(ErrorCode::capacity);
             auto handle = random_handle();
+            const auto deadline = std::min(bound.expires_ms, now + handle_ttl_ms);
             if (!impl_->handles.emplace(handle, Impl::Handle{session, id, std::string(snapshot.managed_digest()),
-                    bound, context, decision, std::min(bound.expires_ms, now + handle_ttl_ms)}).second)
+                    bound, context, decision, deadline}).second)
                 reject(ErrorCode::capacity);
             result = Inspection{it->second, bound.request_id, bound.action_digest,
-                                std::string(snapshot.managed_digest()), std::move(handle), bound.expires_ms};
+                                std::string(snapshot.managed_digest()), std::move(handle), bound.expires_ms, deadline};
         })) reject(ErrorCode::stale_policy);
     });
     if (!authenticated || !result) reject(ErrorCode::unauthorized);

@@ -40,6 +40,8 @@ public:
     bool with_reviewer(const std::string& token,
         const std::function<void(const std::string& operator_id, const std::string& session_id,
                                  const std::function<bool()>& still_valid)>&);
+    bool with_publisher(const std::string& token, const std::string& csrf,
+        const std::function<void(const std::string&, const std::function<bool()>&)>&);
     std::string seal(const std::string& token, const std::string& value) const;
     std::optional<std::string> unseal(const std::string& token, const std::string& value) const;
     static bool verifier_valid(const std::string&);

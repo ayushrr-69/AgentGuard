@@ -625,3 +625,31 @@ The HTTPS harness now runs the specific test selected by CTest.
 Whitespace validation passed. Added lines had zero matches for the
 reviewed private-key and common token patterns. No review ZIP, database,
 credential file or build output was added to the index.
+
+## M6B3 synthetic management verification
+
+The [management contract](m6b3-management.md) maps routes to permissions,
+transaction behavior and acceptance tests. Native WSL configure and build
+exited 0 in all profiles. Full CTest exited 0 with 337/337 in Debug
+(63.29s), ASan/UBSan (105.27s) and TSan (164.87s). TSan used process-local
+`setarch -R`. No durable-concurrency failure occurred in these runs.
+The historical intermittent failure remains unexplained.
+
+Both TypeScript checks, 21/21 frontend tests and the Vite production build
+passed. The initial frontend test run failed because a Vite-loaded error
+had a different class prototype from the Node test's import. The corrected
+test checks the stable error message. The original log remains in the native
+verification directory.
+
+The existing private Chromium ran 10/10 mocked browser tests, including
+accessibility checks. Real HTTPS verification passed the M6B3 scenario and
+three existing session tests. The existing optional screenshot test was
+skipped because no output directory was requested for that test. M6B3
+screenshots were captured separately at desktop and mobile sizes.
+The synthetic fixture checked two decision audits, two policy versions and
+zero dispatch and budget effects after shutdown.
+
+The incompatible sanitizer configuration exited 1 with the expected error.
+Embedded assets, read-only and synthetic no-execution-symbol checks passed
+in CTest. Git whitespace validation and the reviewed credential patterns
+passed. Build output and private fixture data remain outside Git.
