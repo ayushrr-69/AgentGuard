@@ -108,7 +108,7 @@ std::vector<Operator> Authority::load_operators(const std::string& path) {
         Operator op{x.at("id").get<std::string>(),x.at("verifier").get<std::string>(),{}};
         if (!id_ok(op.id) || !ids.insert(op.id).second || !verifier_valid(op.verifier)) invalid();
         const auto& p = x.at("permissions");
-        if (!p.is_array() || p.size() > 6) invalid();
+        if (!p.is_array() || p.size() > 7) invalid();
         std::set<std::string> seen;
         for (const auto& entry : p) {
             auto name = entry.get<std::string>();
@@ -119,6 +119,7 @@ std::vector<Operator> Authority::load_operators(const std::string& path) {
             else if (name == "policy.read") op.permissions.policy_read = true;
             else if (name == "approval.decide") op.permissions.approval_decide = true;
             else if (name == "policy.publish") op.permissions.policy_publish = true;
+            else if (name == "lab.run") op.permissions.lab_run = true;
             else invalid();
         }
         ops.push_back(std::move(op));

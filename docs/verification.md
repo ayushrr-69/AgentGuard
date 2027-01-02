@@ -787,3 +787,29 @@ native `m6b3-ownership-verification` directory. The frontend 23/23 tests,
 both TypeScript checks, production build, embedded asset and no-execution
 symbol checks passed. Historical failures remain recorded above. These
 bounded runs do not establish the cause of the historical hosted failure.
+
+## M6C1 synthetic lab verification
+
+The approved M6B3 integration [run](https://github.com/ayushrr-69/AgentGuard/actions/runs/53320115387)
+passed 345/345 at
+[`ca2cfa7`](https://github.com/ayushrr-69/AgentGuard/commit/ca2cfa7530b4089cd8e1eba41719aa6d7f562f84).
+The separate documentation closure is
+[`480b580`](https://github.com/ayushrr-69/AgentGuard/commit/480b580948dd95a6b8011e78ad4f06054b497334).
+
+Local configure and build exited 0 for Debug, ASan/UBSan and TSan.
+CTest passed 346/346 in each profile with exit 0. The exact final Debug
+rebuild and suite also exited 0. TSan used process-local `setarch -R`.
+Incompatible sanitizer configuration exited 1 with the intended guard.
+The 23 frontend tests, both TypeScript checks and production build exited 0.
+All 18 mocked browser tests and five HTTPS browser tests passed; one
+optional screenshot capture test was skipped. The lab browser test captured
+and inspected desktop and mobile screenshots and passed accessibility scans.
+Asset and no-execution-symbol checks passed in CTest.
+
+Early development builds failed on a C++ clock-name collision. The first
+lab test exposed a fixture transaction held past commit; the fixture scope
+was corrected. A subsequent test used a nonempty body for the login-init
+request and was corrected. The final full suites passed after these changes.
+The historical hosted concurrency failure remains incompletely explained.
+M6C1 uses deterministic synthetic proposals and same-UID fixtures.
+It does not verify real-model inference or cross-UID deployment.

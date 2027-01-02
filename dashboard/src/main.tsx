@@ -8,6 +8,7 @@ import { loginOperator, logoutOperator, restoreOperator, rotateOperator } from "
 import { AuthNotifications, Generation, scopedFetch, pageHistory, type Ticket } from "./generation.ts";
 import { PolicyManager, ReviewManager, UnresolvedMutations } from "./management.tsx";
 import { mutations } from "./mutation-lifecycle.ts";
+import { SecurityLab } from "./lab.tsx";
 import "./style.css";
 
 type Phase = "checking" | "signedout" | "limited" | "error" | "active" | "logout_unconfirmed";
@@ -21,7 +22,9 @@ const labels: Record<View, string> = {
 function Workspace({ session, invalidate, ticket, csrf }: { session: Session; invalidate: (e: unknown) => void; ticket: Ticket; csrf: string }) {
   useObservationClock();
   const [view, setView] = useState<View>("overview");
-  const [manage, setManage] = useState<"policy" | "reviews" | null>(null);
+  const [manage, setManage] = useState<"policy" | "reviews" | "lab" | null>(null);
+  const manageLabel = manage === "policy" ? "Manage policy" : manage === "reviews" ? "Review decisions" :
+    manage === "lab" ? "Security Lab" : "";
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [refresh, setRefresh] = useState(0);
   const [filter, setFilter] = useState("");
@@ -83,15 +86,18 @@ function Workspace({ session, invalidate, ticket, csrf }: { session: Session; in
         aria-current={!manage && s.id === view ? "page" : undefined} onClick={() => navigate(s.id)}><Icon name={s.id}/>{s.label}</button>)}
         {session.permissions["policy.publish"] && <button className={manage === "policy" ? "nav-item selected" : "nav-item"}
           aria-current={manage === "policy" ? "page" : undefined} onClick={() => setManage("policy")}>Manage policy</button>}
-        {session.permissions["approval.decide"] && session.permissions["approvals.global.read"] &&
+        {session.permissions["approval.decide"] && session.permissions["approvals.global.read"] && !session.permissions["lab.review"] &&
           <button className={manage === "reviews" ? "nav-item selected" : "nav-item"}
             aria-current={manage === "reviews" ? "page" : undefined} onClick={() => setManage("reviews")}>Review decisions</button>}
+        {(session.permissions["lab.run"] || session.permissions["lab.review"]) &&
+          <button className={manage === "lab" ? "nav-item selected" : "nav-item"}
+            aria-current={manage === "lab" ? "page" : undefined} onClick={() => { cancelView(); setManage("lab"); }}>Security Lab</button>}
       </nav>
       <div className="sidebar-note"><span className="note-line"/>Synthetic local environment</div>
     </aside>
     <main className="main">
-      <header className="page-head"><div><div className="eyebrow">Management / {manage === "policy" ? "Manage policy" : manage === "reviews" ? "Review decisions" : current.label}</div>
-        <h1>{manage === "policy" ? "Manage policy" : manage === "reviews" ? "Review decisions" : current.label}</h1>
+      <header className="page-head"><div><div className="eyebrow">Management / {manageLabel || current.label}</div>
+        <h1>{manageLabel || current.label}</h1>
         <p>{manage ? "Synthetic management operations" : labels[view]}</p></div>
         {!manage && <button className="secondary" onClick={() => {
           cancelView();
@@ -108,9 +114,11 @@ function Workspace({ session, invalidate, ticket, csrf }: { session: Session; in
           }}>Clear</button></div>
         {filterError && <p id="filter-error" role="alert">{filterError}</p>}
       </form>}
-      <section className="content" aria-label={manage === "policy" ? "Manage policy" : manage === "reviews" ? "Review decisions" : current.label} aria-busy={!manage && load.kind === "loading"}>
+      <section className="content" aria-label={manageLabel || current.label} aria-busy={!manage && load.kind === "loading"}>
         {manage === "policy" && <PolicyManager ticket={ticket} csrf={csrf} invalidate={invalidate}/>}
         {manage === "reviews" && <ReviewManager ticket={ticket} csrf={csrf} invalidate={invalidate}/>}
+        {manage === "lab" && <SecurityLab ticket={ticket} csrf={csrf} invalidate={invalidate}
+          runner={session.permissions["lab.run"]} reviewer={session.permissions["lab.review"]}/>}
         {!manage && load.kind === "loading" && <Notice title="Loading observation">Contacting the management service.</Notice>}
         {!manage && load.kind === "error" && <Notice tone="error" title={errorLabel(load.error)}>
           Use Refresh view to try again when ready.

@@ -65,12 +65,14 @@ int main(int argc, char** argv) {
             std::filesystem::copy_file(f.host.store.path(), argv[2]);
         }
         agentguard::storage::Store store(argv[demo || review ? 2 : 1]);
-        auto tx = store.begin();
-        tx.put_state("synthetic.secret","synthetic-private-payload");
-        for (int i=0; i<130; ++i)
-            tx.append_audit({"00112233445566778899aabbccddeeff",
-                agentguard::storage::AuditKind::decision,agentguard::storage::AuditOutcome::allowed,123+i});
-        tx.commit();
+        {
+            auto tx = store.begin();
+            tx.put_state("synthetic.secret","synthetic-private-payload");
+            for (int i=0; i<130; ++i)
+                tx.append_audit({"00112233445566778899aabbccddeeff",
+                    agentguard::storage::AuditKind::decision,agentguard::storage::AuditOutcome::allowed,123+i});
+            tx.commit();
+        }
         if (demo) populate_demo(store);
         std::array<char,crypto_pwhash_STRBYTES> hash{};
         auto password = demo ? agentguard::management::web::random_token() : std::string("synthetic-test-password");

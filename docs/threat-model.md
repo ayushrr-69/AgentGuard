@@ -191,3 +191,12 @@ The synthetic writable service exclusively creates its database in a private
 native directory with trusted ancestors. The trusted host controls this
 directory throughout SQLite use. Failure can leave a newly created file for
 manual inspection. Existing files are never removed by startup.
+
+## M6C1 synthetic lab boundary
+
+The [lab](m6c1-security-lab.md) is an opt-in, same-UID demonstration. Its
+operator session, agent credential and reviewer authority are separate.
+Untrusted task and proposal text cannot select identities, policies, paths or
+approval proofs. The protected gateway remains the execution authority.
+The host UID can inspect or modify the fixture and process memory, so this
+does not establish cross-UID isolation or general-purpose sandboxing.

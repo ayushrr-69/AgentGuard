@@ -26,6 +26,25 @@ struct Result {
     Outcome outcome;
     std::string content;
 };
+
+// Trusted host receipt. Never serialize its approval reference or accept its
+// envelope from a caller. A receipt can be resumed at most once.
+class ReviewTicket final {
+public:
+    ~ReviewTicket();
+    ReviewTicket(const ReviewTicket&) = delete;
+    ReviewTicket& operator=(const ReviewTicket&) = delete;
+    [[nodiscard]] const std::string& approval_id() const noexcept { return approval_; }
+    [[nodiscard]] const std::string& request_id() const noexcept { return request_; }
+private:
+    friend class Orchestrator;
+    ReviewTicket(std::shared_ptr<const void> owner, std::string envelope, std::string approval, std::string request)
+        : owner_(std::move(owner)), envelope_(std::move(envelope)), approval_(std::move(approval)), request_(std::move(request)) {}
+    const std::shared_ptr<const void> owner_;
+    std::string envelope_, approval_, request_;
+    std::atomic_bool used_{false};
+};
+struct ReviewedResult { Result result; std::unique_ptr<ReviewTicket> ticket; };
 [[nodiscard]] std::string_view to_string(Outcome) noexcept;
 
 // A trusted host creates one turn per model proposal. IDs are never model input.
@@ -56,12 +75,14 @@ public:
     // Trusted host checks model-visible text for literal protected values.
     [[nodiscard]] bool model_text_safe(const Turn&, std::string_view) const noexcept;
     [[nodiscard]] Result execute(Turn&, std::string_view model_output) const;
+    [[nodiscard]] ReviewedResult execute_for_review(Turn&, std::string_view model_output) const;
+    [[nodiscard]] Result resume(ReviewTicket&) const;
 private:
     friend class agentguard::ollama::Adapter;
     // Only the adapter may continue a claimed turn. Public execute claims its own turn.
     [[nodiscard]] std::optional<Outcome> claim(Turn&) const noexcept;
     [[nodiscard]] bool protected_text_safe(const Turn&, std::string_view) const noexcept;
-    [[nodiscard]] Result execute_claimed(Turn&, std::string_view) const;
+    [[nodiscard]] Result execute_claimed(Turn&, std::string_view, std::unique_ptr<ReviewTicket>* = nullptr) const;
     const std::string socket_path_;
     const uid_t server_uid_;
     const std::shared_ptr<const Turn::Identity> identity_;

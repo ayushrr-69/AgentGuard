@@ -62,3 +62,6 @@ M6B3 is approved at [ca2cfa7](https://github.com/ayushrr-69/AgentGuard/commit/ca
 The [integration CI](https://github.com/ayushrr-69/AgentGuard/actions/runs/53320115387)
 passed 345/345 in all profiles. M6C1 covers the deterministic synthetic lab;
 M6C2 requires separate real-model authorization.
+
+M6C1 is implemented in the separate [security lab composition](m6c1-security-lab.md)
+and awaits independent review.

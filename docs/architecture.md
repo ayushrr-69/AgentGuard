@@ -158,3 +158,11 @@ M6B3 is independently approved at
 [`ca2cfa7`](https://github.com/ayushrr-69/AgentGuard/commit/ca2cfa7530b4089cd8e1eba41719aa6d7f562f84).
 The Store lease retains ownership through transaction scope cleanup. The
 historical hosted concurrency failure remains incompletely explained.
+
+## M6C1 synthetic lab
+
+The [opt-in lab executable](m6c1-security-lab.md) owns an isolated synthetic
+gateway, ledger and protected socket. A deterministic mock proposes actions
+through the existing orchestrator. The review coordinator authorizes decisions,
+and a separate explicit submission consumes the bound receipt. Management
+executables retain their independent link boundaries.

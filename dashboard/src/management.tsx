@@ -80,9 +80,9 @@ async function mutate<T>(kind: MutationKind, operation: () => Promise<T>): Promi
 export function UnresolvedMutations() {
   const state = useMutationState();
   const [ack, setAck] = useState<MutationKind | null>(null);
-  return <>{(["publication","decision"] as const).filter(k => state[k]).map(k =>
+  return <>{(["publication","decision","lab"] as const).filter(k => state[k]).map(k =>
     <div className="banner" role="status" key={k}>
-      <p>{k === "publication" ? "Publication" : "Decision"} outcome {state[k] === "pending" ? "pending" : "uncertain"}.
+      <p>{k === "publication" ? "Publication" : k === "decision" ? "Decision" : "Lab operation"} outcome {state[k] === "pending" ? "pending" : "uncertain"}.
         {" "}Do not resubmit. Inspect the durable audit and reconcile with the trusted host before retrying.</p>
       {mutations.canReconcile(k) && (ack === k ?
         <><p>Confirm only after the trusted host has reconciled the durable outcome.</p>

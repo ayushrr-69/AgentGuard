@@ -1,5 +1,5 @@
 export const permissions = ["audit.global.read", "approvals.global.read", "budgets.global.read", "policy.read",
-  "policy.publish", "approval.decide"] as const;
+  "policy.publish", "approval.decide", "lab.run", "lab.review"] as const;
 export type Permission = typeof permissions[number];
 export type Access = Record<Permission, boolean>;
 export type Session = { operator: string; permissions: Access };

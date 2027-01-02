@@ -24,7 +24,7 @@ The [M6B1 publication foundation](docs/m6b1-policy-publication.md) is approved.
 The [M6B2 approval foundation](docs/m6b2-closure.md) is independently approved.
 The [M6B3 synthetic management dashboard](docs/m6b3-management.md) is
 independently approved at `ca2cfa7`. M6C1 covers the deterministic synthetic
-lab. M6C2 requires separate real-model authorization.
+[security lab](docs/m6c1-security-lab.md). M6C2 requires separate real-model authorization.
 
 ## Architecture
 

@@ -20,6 +20,7 @@ struct Permissions {
     // Trusted management sessions only. Read access does not imply this grant.
     bool approval_decide = false;
     bool policy_publish = false;
+    bool lab_run = false;
 };
 
 enum class Availability { available, forbidden, invalid_query, unavailable, incompatible_schema };

@@ -141,3 +141,12 @@ dialog p { margin: 12px 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+.lab-console { display: grid; gap: 1rem; min-width: 0; }
+.lab-console > button { justify-self: start; }
+.lab-console select, .lab-console textarea { width: 100%; max-width: 48rem; padding: .75rem;
+  border: 1px solid var(--line, #435166); border-radius: .5rem; font: inherit; }
+.lab-console textarea { min-height: 6rem; resize: vertical; }
+.lab-console pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; font-size: .85rem; }
+.lab-timeline { display: grid; gap: .8rem; padding-left: 1.8rem; }
+.lab-timeline li { padding: .8rem; border: 1px solid var(--line, #435166); border-radius: .5rem; }
+.lab-evidence { min-width: 0; }

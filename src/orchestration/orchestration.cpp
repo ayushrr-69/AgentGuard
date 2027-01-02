@@ -154,7 +154,35 @@ Result Orchestrator::execute(Turn& turn, std::string_view model_output) const {
     if (auto error = claim(turn)) return {*error, {}};
     return execute_claimed(turn, model_output);
 }
-Result Orchestrator::execute_claimed(Turn& turn, std::string_view model_output) const {
+ReviewTicket::~ReviewTicket() {
+    OPENSSL_cleanse(approval_.data(), approval_.size());
+    OPENSSL_cleanse(envelope_.data(), envelope_.size());
+}
+ReviewedResult Orchestrator::execute_for_review(Turn& turn, std::string_view model_output) const {
+    if (auto error = claim(turn)) return {{*error, {}}, {}};
+    std::unique_ptr<ReviewTicket> ticket;
+    auto result = execute_claimed(turn, model_output, &ticket);
+    return {std::move(result), std::move(ticket)};
+}
+Result Orchestrator::resume(ReviewTicket& ticket) const {
+    if (ticket.owner_ != identity_) return {Outcome::turn_owner_mismatch, {}};
+    if (ticket.used_.exchange(true)) return {Outcome::turn_used, {}};
+    auto envelope = Json::parse(ticket.envelope_);
+    envelope["approval_id"] = ticket.approval_;
+    const auto bytes = envelope.dump();
+    if (bytes.size() > gateway::max_request_bytes) return {Outcome::invalid_proposal, {}};
+    const auto response = local::call_protected(socket_path_, server_uid_, credential_, bytes);
+    if (response.error == local::Error::outcome_unknown) return {Outcome::outcome_unknown, {}};
+    if (response.error != local::Error::none) return {Outcome::transport_unavailable, {}};
+    const auto outcome = map(response.outcome);
+    const bool read = envelope.at("tool") == "document.read";
+    if (outcome == Outcome::execution_succeeded && read &&
+        (response.content.find(credential_) != std::string::npos ||
+         response.content.find(socket_path_) != std::string::npos)) return {Outcome::internal_failure, {}};
+    return {outcome, outcome == Outcome::execution_succeeded && read ? response.content : std::string{}};
+}
+Result Orchestrator::execute_claimed(Turn& turn, std::string_view model_output,
+                                      std::unique_ptr<ReviewTicket>* ticket) const {
     auto proposal = parse(model_output);
     if (proposal.value.is_null()) return {proposal.error, {}};
     proposal.value["request_id"] = turn.id_;
@@ -164,6 +192,9 @@ Result Orchestrator::execute_claimed(Turn& turn, std::string_view model_output) 
     if (response.error == local::Error::outcome_unknown) return {Outcome::outcome_unknown, {}};
     if (response.error != local::Error::none) return {Outcome::transport_unavailable, {}};
     const auto outcome = map(response.outcome);
+    if (ticket && outcome == Outcome::approval_required && !response.approval_reference.empty()) {
+        ticket->reset(new ReviewTicket(identity_, envelope, response.approval_reference, turn.id_));
+    }
     if (outcome == Outcome::execution_succeeded && proposal.read &&
         (response.content.find(credential_) != std::string::npos ||
          response.content.find(socket_path_) != std::string::npos)) return {Outcome::internal_failure, {}};

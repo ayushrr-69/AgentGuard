@@ -6,6 +6,9 @@
 #include <httplib.h>
 #include <openssl/ssl.h>
 #include "security.hpp"
+#ifdef AGENTGUARD_LAB
+#include "lab.hpp"
+#endif
 #ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
 #include "mutations.hpp"
 #include <sys/stat.h>
@@ -76,19 +79,34 @@ Json permissions(Permissions p) {
     out["policy.publish"] = false;
     out["approval.decide"] = false;
 #endif
+#ifdef AGENTGUARD_LAB
+    out["approval.decide"] = p.approval_decide;
+    out["lab.run"] = p.lab_run;
+    out["lab.review"] = p.approval_decide && p.global_approvals;
+#else
+    out["lab.run"] = false;
+    out["lab.review"] = false;
+#endif
     return out;
 }
 // Keep the management executable independent of the writable Store library.
 // Reader validates the enum pairs before returning an audit record.
 struct Service {
     Authority authority;
+#ifdef AGENTGUARD_LAB
+    Lab lab;
+#endif
     Reader reader;
 #ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
     SyntheticMutations mutations;
 #endif
     const std::string host, origin;
     Service(std::vector<Operator> ops, std::string db, int port)
-      : authority(std::move(ops)), reader(db),
+      : authority(std::move(ops)),
+#ifdef AGENTGUARD_LAB
+        lab(authority,db),
+#endif
+        reader(db),
 #ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
         mutations(authority,db),
 #endif
@@ -165,6 +183,16 @@ struct Service {
             }
             auto session = token(q,session_cookie);
             auto csrf = q.get_header_value("X-CSRF-Token");
+#ifdef AGENTGUARD_LAB
+            if (path.starts_with("/api/v1/lab/")) {
+                auto current = session_for(r,session);
+                if (!current) return;
+                if (!authority.csrf(session,csrf)) { error(r,403,"csrf_failed"); return; }
+                if (q.get_header_value("Content-Type") != "application/json") { error(r,400,"invalid_request"); return; }
+                auto result = lab.post(path,parse_bounded(q.body,body_max),session,*current);
+                send(r,result.status,result.body); return;
+            }
+#endif
             if (path == "/api/v1/auth/login") {
                 if (q.get_header_value("Content-Type") != "application/json" || q.body.size() > body_max) {
                     error(r,400,"invalid_request"); return;
@@ -222,6 +250,12 @@ struct Service {
         auto s = session_for(r,session);
         if (!s) return;
         auto p = s->permissions;
+#ifdef AGENTGUARD_LAB
+        if (path.starts_with("/api/v1/lab/") && q.target == path) {
+            auto result = lab.get(path,session,*s);
+            send(r,result.status,result.body); return;
+        }
+#endif
 #ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
         if (path.starts_with("/api/v1/manage/") && q.target == path) {
             auto result = mutations.get(path,session,*s);
