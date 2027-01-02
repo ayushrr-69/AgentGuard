@@ -112,3 +112,37 @@ checks both decisions, publication, audit and the suspended state. Its fixture
 checks durable decision and version counts and zero dispatch and budget
 effects after shutdown. Sanitized screenshots are in
 [the evidence directory](screenshots/m6b3/).
+
+## Focused correction contract
+
+The application tracks publication and decision submissions outside the
+individual views. Navigation does not cancel a mutation. Session transitions
+clear the workspace, CSRF and review material and mark in-flight outcomes
+uncertain. A validated response can establish a confirmed result. Recognized
+rejections and conflicts are reported separately. Transport failures, malformed
+success responses and uncertain commits require reconciliation.
+
+Only operation categories are retained in sessionStorage. Reloading the tab
+converts these markers to uncertain outcomes. A live request must finish or
+time out before local acknowledgement is available. The operator must have
+the trusted host reconcile the durable audit, policy head or approval state
+before acknowledging the warning. Acknowledgement clears a local block and
+does not prove or change server state. No mutation is automatically retried.
+Closing a tab, clearing browser storage or losing the browser profile can
+lose the marker. A new tab or browser cannot establish the outcome of a
+previous submission. Reconcile with the trusted host before resubmitting.
+No credential, CSRF token, review handle or action content is stored there.
+
+The synthetic executable creates a fresh database exclusively in an
+owner-controlled private native Linux directory. It rejects symlinks and
+untrusted ancestors and sets a restrictive process umask before opening
+SQLite. Existing files and sidecars are never removed on failure. A newly
+created but incompletely initialized file requires owner inspection. The
+trusted host must retain exclusive control of the directory and avoid other
+writers. This constraint applies to the synthetic composition.
+
+The startup acknowledgement is a synthetic host assertion. It does not
+represent acknowledgement by a loaded gateway. Future M6C review lists must
+bind entries to principal-scoped request identities and the actual registered
+action material. No model invocation, production reload or tool dispatch is
+provided by this service.

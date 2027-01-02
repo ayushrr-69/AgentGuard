@@ -3,6 +3,12 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <cerrno>
+#include <fcntl.h>
+#include <linux/magic.h>
+#include <sys/stat.h>
+#include <sys/vfs.h>
+#include <unistd.h>
 #include <map>
 #include <mutex>
 
@@ -82,8 +88,52 @@ std::string state_name(publication::ActivationState s) {
     }
 }
 std::string fresh_path(const std::string& path) {
-    if (path.empty() || path.front() != '/' || std::filesystem::exists(path))
-        throw std::runtime_error("fresh private database required");
+    const std::filesystem::path p(path);
+    const auto name = p.filename().string();
+    if (!p.is_absolute() || p.lexically_normal() != p || path.find('\0') != path.npos ||
+        name.empty() || name.size() > 128 || name == "." || name == ".." ||
+        !std::all_of(name.begin(), name.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                   (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+        })) throw std::runtime_error("invalid synthetic database path");
+    int dir = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0) throw std::runtime_error("database directory unavailable");
+    try {
+        for (const auto& component : p.parent_path().relative_path()) {
+            int next = ::openat(dir, component.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            if (next < 0) throw std::runtime_error("invalid database ancestor");
+            ::close(dir); dir = next;
+            struct stat st{};
+            if (::fstat(dir, &st) != 0 || (st.st_uid != 0 && st.st_uid != ::geteuid()) ||
+                ((st.st_mode & 0022) && !(st.st_uid == 0 && (st.st_mode & S_ISVTX))))
+                throw std::runtime_error("untrusted database ancestor");
+        }
+        struct stat st{};
+        struct statfs fs{};
+        if (::fstat(dir, &st) != 0 || st.st_uid != ::geteuid() || (st.st_mode & 0077) ||
+            ::fstatfs(dir, &fs) != 0 ||
+            !(fs.f_type == EXT4_SUPER_MAGIC || fs.f_type == XFS_SUPER_MAGIC ||
+              fs.f_type == BTRFS_SUPER_MAGIC || fs.f_type == TMPFS_MAGIC ||
+              fs.f_type == OVERLAYFS_SUPER_MAGIC))
+            throw std::runtime_error("private native database directory required");
+        for (const char* suffix : {"-journal", "-wal", "-shm"}) {
+            struct stat existing{};
+            if (::fstatat(dir, (name + suffix).c_str(), &existing, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT)
+                throw std::runtime_error("existing database sidecar");
+        }
+        // Never unlink on failure. An exclusively created file may require owner inspection.
+        int fd = ::openat(dir, name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0) throw std::runtime_error("fresh database required");
+        struct stat created{}, current{};
+        bool valid = ::fstat(fd, &created) == 0 && S_ISREG(created.st_mode) &&
+            created.st_uid == ::geteuid() && created.st_nlink == 1 &&
+            (created.st_mode & 07777) == 0600 && created.st_dev == st.st_dev &&
+            ::fstatat(dir, name.c_str(), &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+            current.st_dev == created.st_dev && current.st_ino == created.st_ino;
+        ::close(fd);
+        if (!valid) throw std::runtime_error("invalid created database");
+        ::close(dir);
+    } catch (...) { ::close(dir); throw; }
     return path;
 }
 }

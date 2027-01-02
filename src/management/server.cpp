@@ -8,6 +8,7 @@
 #include "security.hpp"
 #ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
 #include "mutations.hpp"
+#include <sys/stat.h>
 #endif
 #ifdef AGENTGUARD_DASHBOARD
 #include "dashboard_assets.hpp"
@@ -341,6 +342,9 @@ int main(int argc, char** argv) {
     constexpr int port = 18443;
 #endif
     try {
+#ifdef AGENTGUARD_SYNTHETIC_MANAGEMENT
+        ::umask(0077);
+#endif
         if (sodium_init() < 0) return 1;
         Service service(Authority::load_operators(argv[2]),argv[1],port);
         httplib::SSLServer server(argv[3],argv[4]);

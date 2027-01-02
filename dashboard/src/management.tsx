@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ApiError, errorLabel, request } from "./api.ts";
 import { scopedFetch, type Ticket } from "./generation.ts";
 import { Notice, stamp } from "./views.tsx";
+import { mutations, type MutationKind } from "./mutation-lifecycle.ts";
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -14,7 +15,7 @@ export type PolicyStatus = { published: string | null; digest: string | null; te
 export function policyStatus(v: unknown): PolicyStatus {
   if (!obj(v) || !(v.published === null || str(v.published, 128)) ||
       !(v.digest === null || hex(v.digest)) || !(v.text === null || str(v.text, 65536)) ||
-      !["acknowledged", "pending", "suspended", "uncertain", "unavailable"].includes(String(v.activation)) ||
+      typeof v.activation !== "string" || !["acknowledged", "pending", "suspended", "uncertain", "unavailable"].includes(v.activation) ||
       !(v.active === null || str(v.active, 128)) ||
       (v.activation !== "acknowledged" && v.active !== null) ||
       (v.activation === "acknowledged" && (!v.active || v.active !== v.published)) ||
@@ -40,14 +41,55 @@ export type Review = { handle: string; approve: boolean; request_id: string; iss
   policy_version: string; policy_digest: string; action_digest: string; expires_ms: number; handle_expires_ms: number };
 export function reviewData(v: unknown): Review {
   if (!obj(v) || !hex(v.handle) || typeof v.approve !== "boolean" || !str(v.request_id,64) ||
-      !str(v.issuer,128) || !str(v.subject,128) || !["document.read","document.write"].includes(String(v.tool)) ||
-      !str(v.action,16) || !str(v.policy_version,128) || !hex(v.policy_digest) || !hex(v.action_digest) ||
+      !str(v.issuer,128) || !str(v.subject,128) || typeof v.tool !== "string" || !["document.read","document.write"].includes(v.tool) ||
+      v.action !== (v.tool === "document.read" ? "read" : "write") || !str(v.policy_version,128) || !hex(v.policy_digest) || !hex(v.action_digest) ||
       !num(v.expires_ms) || !num(v.handle_expires_ms) || v.handle_expires_ms > v.expires_ms ||
       !Array.isArray(v.resources) || v.resources.length > 8 ||
       !v.resources.every((x: unknown) => obj(x) && str(x.type,64) && str(x.id,128)) ||
       !Array.isArray(v.arguments) || v.arguments.length > 2 ||
       !v.arguments.every((x: unknown) => obj(x) && str(x.name,64) && str(x.value,4096))) return invalid();
   return v as Review;
+}
+export function publicationResult(value: unknown, expected: ReturnType<typeof validation>): PolicyStatus {
+  const s = policyStatus(value);
+  if (s.published !== expected.version || s.digest !== expected.digest ||
+      s.activation !== "suspended" || s.active !== null) return invalid();
+  return s;
+}
+function useMutationState() {
+  return useSyncExternalStore(mutations.subscribe, mutations.snapshot);
+}
+async function mutate<T>(kind: MutationKind, operation: () => Promise<T>): Promise<T> {
+  const token = mutations.begin(kind);
+  try {
+    const result = await operation();
+    mutations.finish(kind, token, true);
+    return result;
+  } catch (e) {
+    // Only a parsed, explicit client-error response establishes rejection.
+    const rejections: Record<number, readonly string[]> = {
+      400: ["invalid_request","invalid_policy"], 401: ["session_expired","unauthenticated"],
+      403: ["forbidden","csrf_failed"], 409: ["policy_conflict","approval_expired","approval_conflict","review_unavailable"],
+      429: ["operation_busy","rate_limited","capacity"]
+    };
+    const rejected = e instanceof ApiError && rejections[e.status]?.includes(e.code) === true;
+    mutations.finish(kind, token, rejected);
+    throw e;
+  }
+}
+export function UnresolvedMutations() {
+  const state = useMutationState();
+  const [ack, setAck] = useState<MutationKind | null>(null);
+  return <>{(["publication","decision"] as const).filter(k => state[k]).map(k =>
+    <div className="banner" role="status" key={k}>
+      <p>{k === "publication" ? "Publication" : "Decision"} outcome {state[k] === "pending" ? "pending" : "uncertain"}.
+        {" "}Do not resubmit. Inspect the durable audit and reconcile with the trusted host before retrying.</p>
+      {mutations.canReconcile(k) && (ack === k ?
+        <><p>Confirm only after the trusted host has reconciled the durable outcome.</p>
+          <button className="secondary" onClick={() => { mutations.reconcile(k); setAck(null); }}>Acknowledge reconciliation</button>
+          <button className="secondary" onClick={() => setAck(null)}>Cancel</button></> :
+        <button className="secondary" onClick={() => setAck(k)}>I have reconciled this outcome</button>)}
+    </div>)}</>;
 }
 function Confirm({ title, children, confirm, close }: {
   title: string; children: string; confirm: () => void; close: () => void
@@ -102,13 +144,17 @@ export function PolicyManager(props: Props) {
   const [checked, setChecked] = useState<ReturnType<typeof validation> | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [notice, setNotice] = useState("");
-  const [blocked, setBlocked] = useState(false);
+  const blocked = !!useMutationState().publication;
+  const initialized = useRef(false);
   const refresh = async () => {
     try {
       const s = policyStatus(await run("policy"));
       if (!alive()) return;
       setStatus(s); setChecked(null);
-      if (!draftRef.current && s.text) { draftRef.current = s.text; setDraft(s.text); }
+      if (!initialized.current) {
+        initialized.current = true;
+        if (s.text !== null) { draftRef.current = s.text; setDraft(s.text); }
+      }
       setNotice("Status refreshed. Your edits were preserved.");
     } catch (e) { if (alive()) setNotice(message(e)); }
   };
@@ -125,11 +171,12 @@ export function PolicyManager(props: Props) {
     if (!checked || blocked || working) return;
     const v = checked; setChecked(null);
     try {
-      const s = policyStatus(await run("policy/publish",{ text: draftRef.current, digest: v.digest, expected: v.head ?? "", confirm: true }));
+      const s = await mutate("publication", async () => publicationResult(await request(base + "policy/publish",
+        { method: "POST", csrf: props.csrf, body: { text: draftRef.current, digest: v.digest, expected: v.head ?? "", confirm: true } }), v));
       if (alive()) { setStatus(s); setNotice("Publication confirmed. Activation requires a separate trusted acknowledgement."); }
     } catch (e) {
       if (alive()) {
-        if (uncertain(e)) { setBlocked(true); setNotice("Publication outcome uncertain. Reconcile the durable head before any further publication."); }
+        if (uncertain(e)) { setNotice(mutations.snapshot().publication ? "" : "Publication was not submitted. Browser session storage is required."); }
         else setNotice(message(e));
       }
     }
@@ -158,7 +205,7 @@ export function ReviewManager(props: Props) {
   const [review, setReview] = useState<Review | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [notice, setNotice] = useState("");
-  const [blocked, setBlocked] = useState(false);
+  const blocked = !!useMutationState().decision;
   const refresh = async () => {
     setReview(null);
     try { const list = reviewList(await run("reviews")); if (alive()) setItems(list); }
@@ -178,12 +225,15 @@ export function ReviewManager(props: Props) {
     if (!review || blocked || working) return;
     const r = review; setReview(null);
     try {
-      const result = await run("reviews/decision",{ handle: r.handle, approve: r.approve, confirm: true });
-      if (!obj(result) || result.state !== (r.approve ? "approved" : "rejected")) return invalid();
+      await mutate("decision", async () => {
+        const result = await request(base + "reviews/decision", { method: "POST", csrf: props.csrf,
+          body: { handle: r.handle, approve: r.approve, confirm: true } });
+        if (!obj(result) || result.state !== (r.approve ? "approved" : "rejected")) return invalid();
+      });
       if (alive()) { setNotice("Decision confirmed. No tool was executed."); setItems(xs => xs.filter(x => x.request_id !== r.request_id)); }
     } catch (e) {
       if (alive()) {
-        if (uncertain(e)) { setBlocked(true); setNotice("Decision outcome uncertain. Reconcile the durable record before further decisions."); }
+        if (uncertain(e)) { setNotice(mutations.snapshot().decision ? "" : "Decision was not submitted. Browser session storage is required."); }
         else setNotice(message(e));
       }
     }

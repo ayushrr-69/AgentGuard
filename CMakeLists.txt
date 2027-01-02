@@ -302,7 +302,7 @@ if(BUILD_TESTING)
                 target_include_directories(management_mutation_test_server PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
                 target_compile_definitions(management_mutation_test_server PRIVATE AGENTGUARD_DASHBOARD)
             endif()
-            foreach(case IN ITEMS policy reviews transport concurrent fault_audit fault_commit sessions)
+            foreach(case IN ITEMS policy reviews transport concurrent fault_audit fault_commit sessions private_startup exclusive_startup)
                 add_test(NAME ManagementMutations.${case}
                     COMMAND ${Python3_EXECUTABLE} -I -S -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/management_mutations_test.py
                         $<TARGET_FILE:management_mutation_test_server> $<TARGET_FILE:management_fixture> ${case})

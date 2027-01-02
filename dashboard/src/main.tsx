@@ -6,7 +6,8 @@ import { DataView, Icon, Mark, Notice, Observed, sections, useObservationClock }
 import { logoutFailure, restorationFailure } from "./auth-state.ts";
 import { loginOperator, logoutOperator, restoreOperator, rotateOperator } from "./auth.ts";
 import { AuthNotifications, Generation, scopedFetch, pageHistory, type Ticket } from "./generation.ts";
-import { PolicyManager, ReviewManager } from "./management.tsx";
+import { PolicyManager, ReviewManager, UnresolvedMutations } from "./management.tsx";
+import { mutations } from "./mutation-lifecycle.ts";
 import "./style.css";
 
 type Phase = "checking" | "signedout" | "limited" | "error" | "active" | "logout_unconfirmed";
@@ -149,6 +150,7 @@ function App() {
   const needsConfirmation = useRef(false);
   const notifications = useRef(new AuthNotifications());
   const begin = useCallback(() => {
+    mutations.sessionChanged();
     const next = generation.current.advance();
     setTicket(next); setSession(null); setEpoch(x => x + 1);
     busyRef.current = true; setBusy(true);
@@ -261,7 +263,7 @@ function App() {
       if (notifications.current.end(t.current() && !needsConfirmation.current)) void restore();
     }
   };
-  if (phase !== "active" || !session) return <main className="auth-layout">
+  if (phase !== "active" || !session) return <><UnresolvedMutations/><main className="auth-layout">
     <div className="auth-brand"><Mark/><strong>AgentGuard</strong><span>Management console</span></div>
     <div className="auth-card"><div className="eyebrow">Operator access</div><h1>Security workspace</h1>
       <p>Sign in to inspect authorized, read-only observations.</p>
@@ -276,11 +278,12 @@ function App() {
         <button className="primary" disabled={busy} type="submit">{busy ? "Signing in…" : "Sign in"}</button>
       </form>}
     </div><p className="auth-foot">Controlled synthetic local testing</p>
-  </main>;
+  </main></>;
   return <><header className="session-bar"><span><span className="session-dot"/>Operator · {session.operator}</span>
     <div><button className="text-button" disabled={busy} onClick={() => void rotate()}>Rotate session</button>
       <button className="text-button" disabled={busy} onClick={() => void logout()}>Sign out</button></div></header>
     {message && <div className="banner" role="status">{message}</div>}
+    <UnresolvedMutations/>
     <Workspace key={epoch} session={session} invalidate={invalidate} ticket={ticket} csrf={csrf.current}/></>;
 }
 

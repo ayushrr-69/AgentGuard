@@ -179,3 +179,15 @@ under storage contention. A bounded operation gate limits concurrent mutations.
 No management route can execute tools or acknowledge activation. The host,
 private database and synthetic material are trusted. An uncertain commit
 requires reconciliation and is never automatically retried.
+
+The dashboard tracks mutations beyond individual view lifetimes. It stores
+only unresolved operation categories in tab session storage. A lost response
+or browser cancellation cannot establish rollback. Local acknowledgement
+requires trusted-host reconciliation and cannot change durable state. Closing
+the tab or clearing storage can lose the warning. The host must reconcile
+before resubmission when browser evidence is unavailable.
+
+The synthetic writable service exclusively creates its database in a private
+native directory with trusted ancestors. The trusted host controls this
+directory throughout SQLite use. Failure can leave a newly created file for
+manual inspection. Existing files are never removed by startup.

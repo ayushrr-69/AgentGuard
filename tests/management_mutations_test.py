@@ -42,6 +42,7 @@ class Mutations(unittest.TestCase):
                         "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
         key.chmod(0o600)
+        self.config, self.cert, self.key = config, cert, key
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             self.port = sock.getsockname()[1]
@@ -120,6 +121,54 @@ class Mutations(unittest.TestCase):
     def scalar(self, sql):
         with sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True, timeout=2) as db:
             return db.execute(sql).fetchone()[0]
+
+    def startup(self, path, port):
+        return subprocess.Popen([SERVER, str(path), str(self.config), str(self.cert), str(self.key), str(port)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, umask=0)
+
+    def test_private_startup(self):
+        self.assertEqual(self.db.stat().st_uid, os.geteuid())
+        self.assertEqual(self.db.stat().st_mode & 0o7777, 0o600)
+        root = self.db.parent
+        existing = root / "existing.db"
+        existing.write_bytes(b"synthetic-existing")
+        shared = root / "shared"
+        shared.mkdir(mode=0o755)
+        shared.chmod(0o755)
+        link = root / "linked"
+        link.symlink_to(root, target_is_directory=True)
+        file_link = root / "link.db"
+        file_link.symlink_to(existing)
+        for path in (existing, shared / "new.db", link / "new.db", file_link, root / ".." / "bad.db",
+                     root / "bad name.db"):
+            with self.subTest(path=path.name):
+                p = self.startup(path, self.port)
+                self.assertNotEqual(p.wait(timeout=30), 0)
+        self.assertEqual(existing.read_bytes(), b"synthetic-existing")
+        self.assertFalse((shared / "new.db").exists())
+        self.assertFalse((root / "new.db").exists())
+
+    def test_exclusive_startup(self):
+        path = self.db.parent / "race.db"
+        ports = []
+        for _ in range(2):
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                ports.append(sock.getsockname()[1])
+        ps = [self.startup(path, port) for port in ports]
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and sum(p.poll() is None for p in ps) != 1:
+                time.sleep(.05)
+            self.assertEqual(sum(p.poll() is None for p in ps), 1)
+            self.assertEqual(sum(p.poll() not in (None, 0) for p in ps), 1)
+            self.assertEqual(path.stat().st_mode & 0o7777, 0o600)
+        finally:
+            for p in ps:
+                if p.poll() is None:
+                    p.terminate()
+                p.wait(timeout=30)
 
     def test_policy(self):
         publisher = self.sign_in("publisher")

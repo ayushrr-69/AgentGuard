@@ -55,8 +55,21 @@ test("real HTTPS policy and review decisions remain separate from execution", as
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     if (output) await page.screenshot({ path: join(output, "desktop-review.png"), fullPage: true });
     await page.getByRole("button", { name: "Confirm approval" }).click();
+    let committed = 0;
+    await page.route("**/api/v1/manage/reviews/decision", async route => {
+      const response = await route.fetch({ ignoreHTTPSErrors: true });
+      expect(response.status()).toBe(200);
+      committed++;
+      await route.abort("failed");
+    }, { times: 1 });
     await page.getByRole("dialog").getByRole("button", { name: "Confirm", exact: true }).click();
-    await expect(page.getByText("Decision confirmed. No tool was executed.")).toBeVisible();
+    await expect(page.getByText(/Decision outcome uncertain/)).toBeVisible();
+    expect(committed).toBe(1);
+    await page.getByRole("button", { name: "Audit explorer" }).click();
+    await expect(page.getByText("APPROVED").first()).toBeVisible();
+    await page.getByRole("button", { name: "I have reconciled this outcome" }).click();
+    await page.getByRole("button", { name: "Acknowledge reconciliation" }).click();
+    await page.getByRole("button", { name: "Review decisions" }).click();
     await page.getByRole("button", { name: "Inspect for rejection" }).first().click();
     await page.getByRole("button", { name: "Confirm rejection" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Confirm", exact: true }).click();

@@ -653,3 +653,40 @@ The incompatible sanitizer configuration exited 1 with the expected error.
 Embedded assets, read-only and synthetic no-execution-symbol checks passed
 in CTest. Git whitespace validation and the reviewed credential patterns
 passed. Build output and private fixture data remain outside Git.
+
+## M6B3 focused corrections
+
+The original view-local block disappeared on unmount. Browser tests now
+hold a response behind a barrier, navigate away, rotate or reload, and
+verify the unresolved marker and single submission. The real HTTPS test
+commits a decision, drops its response and inspects the durable audit
+before acknowledging reconciliation. Malformed success and explicit
+uncertainty remain blocked. Typed decoder tests reject coerced enums and
+publication results that differ from the confirmed version and digest.
+Refreshing status preserves an intentionally empty draft.
+
+The previous existence check accepted a path under a shared directory and
+left creation to SQLite. The synthetic service now validates ancestors and
+the private native directory, and creates the file with exclusive,
+no-follow flags before opening the Store. The two
+`ManagementMutations.private_startup` and
+`ManagementMutations.exclusive_startup` tests cover existing files,
+symlinks, unsafe paths, permissions and competing starts.
+
+Native Debug, ASan/UBSan and TSan configure, build and CTest exited 0.
+All three passed 339/339 in 32.91s, 54.33s and 83.68s respectively.
+TSan used process-local `setarch -R`.
+The original durable-concurrency evidence remains unchanged. The
+management contract describes manual reconciliation and the limits of
+tab-local markers. No production gateway acknowledgement is implied.
+
+Frontend tests passed 23/23, both TypeScript checks and the Vite build
+passed. The private Chromium passed 17/17 mocked tests and four real HTTPS
+tests. One optional screenshot capture test was skipped. Accessibility checks
+ran in the browser suite. The initial five new browser cases failed because
+the mock incorrectly restored an authenticated session before sign-in.
+The fixture was corrected and the initial log retained outside the repository.
+The synthetic launcher started and stopped on interrupt. The incompatible
+sanitizer configure failed with the expected diagnostic. The first rejection
+check used an incorrect CMake option and failed earlier on missing SQLite
+discovery; the corrected check exercised the intended guard.
